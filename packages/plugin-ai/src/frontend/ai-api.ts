@@ -256,6 +256,21 @@ async function getAiConversations(): Promise<AiConversation[]> {
   }
 }
 
+export async function compactClaudeThread(
+  conversationId: number,
+  model?: string,
+): Promise<{ ok: boolean; message: string }> {
+  try {
+    return (
+      await api().post(`/conversations/${conversationId}/compact-claude`, {
+        model,
+      })
+    ).data;
+  } catch (error) {
+    throw apiError(error, "compress the thread");
+  }
+}
+
 export interface JobStatus {
   state: "running" | "finished" | "missing";
   exit: number | null;

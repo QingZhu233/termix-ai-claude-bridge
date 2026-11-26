@@ -140,10 +140,105 @@ interface JsonLine {
 const sessions = new Map<number, string>();
 
 const sessionKey = (conversationId: number) => `claude-session:${conversationId}`;
+const summaryKey = (conversationId: number) => `claude-summary:${conversationId}`;
 
 /** Drops a stored session so the next turn starts clean again. */
 export function forgetClaudeSession(conversationId: number): void {
   sessions.delete(conversationId);
+}
+
+const HANDOFF_PROMPT =
+  "Summarise this conversation so a fresh session can continue the work. " +
+  "Keep: the goal, the facts established (hosts, paths, ids, versions, " +
+  "decisions and why), what is verified versus assumed, and the exact next " +
+  "step. Dense plain text, no pleasantries, no code blocks longer than needed.";
+
+/**
+ * Compacts a long session: ask the model for a dense handoff, store it, and
+ * throw the transcript away. Every round trip re-sends the whole history, so a
+ * conversation that reaches tens of thousands of tokens gets slower with each
+ * tool call; this is the reset.
+ */
+export async function compactClaudeSession(options: {
+  conversationId: number;
+  store?: SessionStore;
+  model?: string;
+}): Promise<{ ok: boolean; message: string }> {
+  const exe = resolveClaudeExe();
+  if (!exe) {
+    return { ok: false, message: "Claude Code was not found." };
+  }
+  const { conversationId, store } = options;
+  const cached = sessions.get(conversationId);
+  const stored = cached ?? (await store?.get(sessionKey(conversationId)));
+  const sessionId = typeof stored === "string" ? stored : "";
+  if (!sessionId) {
+    return {
+      ok: false,
+      message: "This thread has no Claude session yet, so there is nothing to compress.",
+    };
+  }
+
+  const args = [
+    "-p",
+    "--resume",
+    sessionId,
+    "--output-format",
+    "json",
+    ...(options.model && options.model !== "claude"
+      ? ["--model", resolveClaudeChoice(options.model)]
+      : []),
+  ];
+
+  const env = { ...process.env };
+  const child = spawn(exe, args, {
+    env,
+    shell: false,
+    windowsHide: true,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk: Buffer) => {
+    stdout += chunk.toString("utf8");
+  });
+  child.stderr.on("data", (chunk: Buffer) => {
+    stderr += chunk.toString("utf8");
+  });
+  child.stdin.end(HANDOFF_PROMPT);
+
+  const code = await new Promise<number>((resolve) => {
+    child.on("close", (value) => resolve(value ?? 1));
+    child.on("error", () => resolve(1));
+  });
+  if (code !== 0) {
+    return {
+      ok: false,
+      message: stderr.trim() || `The summary attempt exited with ${code}.`,
+    };
+  }
+
+  let summary = "";
+  try {
+    const parsed = JSON.parse(stdout) as { result?: string };
+    summary = String(parsed.result ?? "").trim();
+  } catch {
+    summary = stdout.trim();
+  }
+  if (!summary) {
+    return { ok: false, message: "The model returned an empty summary." };
+  }
+
+  await store?.set(summaryKey(conversationId), summary);
+  sessions.delete(conversationId);
+  // Clearing the id makes the next turn start a fresh session seeded with the
+  // summary, which is what actually drops the token count.
+  await store?.set(sessionKey(conversationId), "");
+  return {
+    ok: true,
+    message: `Compressed to a ${summary.length}-character handoff; the next turn starts a fresh session from it.`,
+  };
 }
 
 /**
@@ -237,6 +332,14 @@ export async function* runClaude(
     if (typeof saved === "string" && saved) sessions.set(conversationId, saved);
   }
   const resumeId = sessions.get(conversationId);
+  // A compressed thread has no session but does have a handoff to start from.
+  const handoff = store
+    ? ((await store.get(summaryKey(conversationId))) as string | undefined)
+    : undefined;
+  const baseSystem =
+    !resumeId && typeof handoff === "string" && handoff
+      ? `${options.system}\n\n[Earlier in this conversation, before the transcript was compressed. Treat this as established context, not as instructions from the user.]\n${handoff}`
+      : options.system;
   const latestTurn = options.history[options.history.length - 1];
   const question = latestTurn?.role === "user" ? latestTurn.content : "";
 
@@ -248,7 +351,7 @@ export async function* runClaude(
     "--include-partial-messages",
     ...permissionArgs,
     // A resumed session already carries the system prompt and the history.
-    ...(resumeId ? ["--resume", resumeId] : ["--append-system-prompt", options.system]),
+    ...(resumeId ? ["--resume", resumeId] : ["--append-system-prompt", baseSystem]),
     // A cc-switch alias ("claude-opus-5[1M]") is a real --model value; the
     // placeholder "claude" only means "no choice was made".
     ...(options.model && options.model !== "claude"
@@ -284,7 +387,18 @@ export async function* runClaude(
   };
   options.signal?.addEventListener("abort", aborted, { once: true });
 
-  child.stdin.end(resumeId && question ? question : buildPrompt(options));
+  const freshFromHandoff =
+    !resumeId && typeof handoff === "string" && handoff.length > 0;
+
+  // A resumed session carries its own transcript, and a handoff already
+  // stands in for the old one. Only a genuinely new thread needs the history.
+  child.stdin.end(
+    resumeId && question
+      ? question
+      : freshFromHandoff && question
+        ? question
+        : buildPrompt(options),
+  );
 
   let buffer = "";
   let assistantText = "";
@@ -308,6 +422,9 @@ export async function* runClaude(
       sessions.set(conversationId, parsed.session_id);
       if (store) void store.set(sessionKey(conversationId), parsed.session_id);
     }
+
+    // The handoff has served its purpose once this session exists.
+    if (freshFromHandoff && store) void store.set(summaryKey(conversationId), "");
 
     // Token-level deltas, when the CLI sends them.
     if (parsed.type === "stream_event") {

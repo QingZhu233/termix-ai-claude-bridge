@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.7.4
+
+### Added
+
+- Compress button in the panel header: a long thread is summarised into a handoff and the next turn starts a fresh Claude session from it, which is what brings the per-call cost back down
+
+## 1.7.3
+
+### Added
+
+- A live status line at the end of the transcript while a turn runs: whether the model is thinking or a tool is executing, and for how long
+
+### Fixed
+
+- Messages queued behind a run could stay stranded if that run ended before it started; an idle panel now always clears the guard
+
 ## 1.7.2
 
 ### Added

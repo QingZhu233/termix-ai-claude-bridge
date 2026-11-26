@@ -9,6 +9,7 @@ import { registerJobRoutes } from "./jobs-route.js";
 import { buildSystemPrompt } from "./context.js";
 import { normalizeEngine, runAssistant } from "./runtime/index.js";
 import { readClaudeConfig } from "./runtime/claude-config.js";
+import { compactClaudeSession } from "./runtime/claude.js";
 import {
   persistImages,
   readImageDataUrls,
@@ -338,6 +339,36 @@ export function registerAiRoutes(
     });
     res.status(201).json({ id: approval.id });
   });
+
+  // Shrinks a long thread: the transcript becomes a handoff summary, so the
+  // next turn starts clean instead of re-sending everything each call.
+  router.post(
+    "/conversations/:id/compact-claude",
+    ctx.rbac.require("use") as never,
+    gate,
+    async (req: Request, res: Response) => {
+      const id = parseId(req.params.id);
+      if (!id) {
+        return res.status(400).json({ error: "Invalid conversation id" });
+      }
+      const { model } = req.body ?? {};
+      try {
+        const result = await compactClaudeSession({
+          conversationId: id,
+          model: typeof model === "string" ? model : undefined,
+          store: {
+            get: (key) => ctx.kv.get(key),
+            set: (key, value) => ctx.kv.set(key, value),
+          },
+        });
+        res.status(result.ok ? 200 : 400).json(result);
+      } catch (err) {
+        res
+          .status(500)
+          .json({ error: getErrorMessage(err, "Failed to compress the thread") });
+      }
+    },
+  );
 
   // A proposal is a change the model wants made; it becomes a card and waits.
   router.post("/proposals", async (req: Request, res: Response) => {

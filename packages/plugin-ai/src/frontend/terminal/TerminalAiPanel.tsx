@@ -10,6 +10,7 @@ import { Bot, GripVertical, Loader2, Paperclip, Send, Square, X } from "lucide-r
 import { Button } from "@termix-ssh/plugin-sdk/ui";
 import {
   AI_PROVIDERS_CHANGED_EVENT,
+  compactClaudeThread,
   decideApproval,
   deleteAiConversation,
   getAiConversation,
@@ -22,6 +23,8 @@ import {
 } from "../ai-api";
 import { AiMessage } from "../AiMessage";
 import { AiToolCall } from "../AiToolCall";
+import { getErrorMessage } from "../errors";
+import { toast } from "sonner";
 import {
   buildTimeline,
   finishedRunEntries,
@@ -74,6 +77,8 @@ export function TerminalAiPanel({
   const [mode, setMode] = useState<Mode>("auto");
   const [images, setImages] = useState<string[]>([]);
   const [queue, setQueue] = useState<Array<{ message: string; images: string[] }>>([]);
+  const [runStartedAt, setRunStartedAt] = useState(Date.now());
+  const [clock, setClock] = useState(Date.now());
   const [jobs, setJobs] = useState<
     Array<{ hostId: number; jobId: string; state: string; exit: number | null; logBytes: number | null }>
   >([]);
@@ -334,6 +339,7 @@ export function TerminalAiPanel({
       }));
       // The change ran for real: hand the output back so the turn continues.
       // A background job the proposal started gets a live line of its own.
+      setRunStartedAt(Date.now());
       const started = /job (\S+) started on host (\d+)/.exec(resultSummary ?? "");
       if (started) {
         setJobs((current) => [
@@ -353,6 +359,7 @@ export function TerminalAiPanel({
   const sendNow = useCallback(
     (message: string, pictures: string[]) => {
       if (!providerId) return;
+      setRunStartedAt(Date.now());
       setHistory((current) => [...current, userEntry(message, pictures)]);
       void send({
         message,
@@ -407,6 +414,12 @@ export function TerminalAiPanel({
     sendNow(next.message, next.images);
   }, [queue, sendNow, state.streaming]);
 
+  // An idle panel never keeps the guard set: a send that died before it
+  // started used to leave queued messages stranded forever.
+  useEffect(() => {
+    if (!state.streaming && queue.length === 0) queuedRef.current = false;
+  }, [queue.length, state.streaming]);
+
   // A settled proposal starts the next turn by itself.
   useEffect(() => {
     if (!followUp || state.streaming || !providerId) return;
@@ -414,6 +427,13 @@ export function TerminalAiPanel({
     setFollowUp(null);
     sendNow(message, []);
   }, [followUp, providerId, sendNow, state.streaming]);
+
+  // A second hand for the status line, so silence still looks alive.
+  useEffect(() => {
+    if (!state.streaming) return;
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [state.streaming]);
 
   // Running jobs poll themselves, so progress is visible without asking.
   const runningKey = jobs
@@ -504,6 +524,23 @@ export function TerminalAiPanel({
           </div>
         </div>
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            className="rounded border border-border px-1.5 text-[11px] leading-5 disabled:opacity-40"
+            title="把长对话压成摘要，下一轮重建会话（上下文太大时变慢，用它）"
+            disabled={state.streaming || !activeThreadId}
+            onClick={() => {
+              const id = activeThreadId;
+              if (!id) return;
+              void compactClaudeThread(id, model || undefined)
+                .then((result) => toast.success(result.message))
+                .catch((error) =>
+                  toast.error(getErrorMessage(error, "压缩失败")),
+                );
+            }}
+          >
+            压缩
+          </button>
           <Button
             type="button"
             size="icon"
@@ -642,6 +679,27 @@ export function TerminalAiPanel({
           );
         })}
       </div>
+
+      {state.streaming && (
+        <div className="flex items-center gap-2 px-1 py-1 text-[12px] text-muted-foreground">
+          <Loader2 className="size-3 animate-spin" />
+          <span>
+            {state.tools.some((tool) => !("result" in tool))
+              ? "正在执行工具"
+              : "模型思考中"}
+          </span>
+          <span>
+            {Math.max(
+              0,
+              Math.round(
+                (clock - (state.tools[state.tools.length - 1]?.startedAt ?? runStartedAt)) /
+                  1000,
+              ),
+            )}
+            s
+          </span>
+        </div>
+      )}
 
       {jobs.map((job) => (
         <div
