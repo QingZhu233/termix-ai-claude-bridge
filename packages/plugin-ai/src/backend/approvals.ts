@@ -31,14 +31,34 @@ export type ApprovalEvent = {
 export function createApprovalHub() {
   const pending = new Map<string, PendingApproval>();
   const emitters = new Map<string, (event: ApprovalEvent) => void>();
+  const contexts = new Map<
+    string,
+    { conversationId: number; userId: string }
+  >();
 
   return {
     /** The chat route registers how to reach its panel for one run. */
-    attach(session: string, emit: (event: ApprovalEvent) => void) {
+    attach(
+      session: string,
+      emit: (event: ApprovalEvent) => void,
+      context?: { conversationId: number; userId: string },
+    ) {
       emitters.set(session, emit);
+      if (context) contexts.set(session, context);
+    },
+
+    /** Which conversation a running turn belongs to. */
+    contextOf(session: string) {
+      return contexts.get(session) ?? null;
+    },
+
+    /** Pushes any frame to the panel that owns this run. */
+    emitTo(session: string, event: ApprovalEvent) {
+      emitters.get(session)?.(event);
     },
     detach(session: string) {
       emitters.delete(session);
+      contexts.delete(session);
       for (const [id, item] of pending) {
         if (item.session === session) pending.delete(id);
       }

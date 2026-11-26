@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.7
+
+### Added
+
+- The Claude engine can file change proposals: a new propose_run_command MCP tool stores a pending proposal and shows it as a card, and nothing runs until someone approves it
+- Proposals filed this way go through Termix's existing apply path, as the approving user
+
 ## 1.6.6
 
 ### Fixed

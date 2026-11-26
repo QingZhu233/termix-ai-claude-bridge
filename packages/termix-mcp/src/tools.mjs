@@ -1,5 +1,6 @@
 import { checkCommand } from "./guard.mjs";
 import { askApproval } from "./approval.mjs";
+import { submitProposal } from "./proposal.mjs";
 import {
   CliError,
   describeFailure,
@@ -155,6 +156,42 @@ export function buildTools(config) {
         "List the Termix plugins on the server and which CLI commands they enable. A command failing with exit code 8 usually means its plugin is off.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       run: async () => pack(await callAndParse(["plugins", "list"], config), config),
+    },
+    {
+      name: "propose_run_command",
+      title: "Propose a change for approval",
+      description:
+        "Files a change proposal instead of running anything. Termix shows it as a card and a person approves or rejects it there; only then is the command run on the host, by Termix itself. Use this whenever the work changes a machine: installs, service changes, configuration edits.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          hostId: { type: "number", description: "Host the change targets" },
+          command: {
+            type: "string",
+            description: "The exact command to run once approved",
+          },
+          rationale: {
+            type: "string",
+            description: "Why this change, in a sentence or two, for the reviewer",
+          },
+        },
+        required: ["hostId", "command"],
+        additionalProperties: true,
+      },
+      run: async ({ hostId, command, rationale } = {}) => {
+        if (!hostId) throw new CliError("hostId is required");
+        if (!command) throw new CliError("command is required");
+        const why = typeof rationale === "string" ? rationale : undefined;
+        const result = await submitProposal({
+          kind: "propose_run_command",
+          summary: why ?? String(command).slice(0, 80),
+          payload: { hostId: Number(hostId), command: String(command), rationale: why },
+        });
+        if (!result.ok) {
+          throw new CliError(`Could not file the proposal: ${result.error}`);
+        }
+        return `Proposal #${result.id} filed. Nothing has run yet. The reviewer approves or rejects it in the Termix panel.`;
+      },
     },
     {
       name: "approval_prompt",

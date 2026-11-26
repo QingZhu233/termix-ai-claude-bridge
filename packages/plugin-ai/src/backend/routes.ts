@@ -332,6 +332,43 @@ export function registerAiRoutes(
     res.status(201).json({ id: approval.id });
   });
 
+  // A proposal is a change the model wants made; it becomes a card and waits.
+  router.post("/proposals", async (req: Request, res: Response) => {
+    const session = String(req.get("x-approval-session") ?? "");
+    const context = session ? approvals.contextOf(session) : null;
+    if (!context) {
+      return res.status(401).json({ error: "Unknown run" });
+    }
+    const { kind, summary, payload } = req.body ?? {};
+    if (typeof kind !== "string" || !kind.startsWith("propose_")) {
+      return res.status(400).json({ error: "kind must be a propose_* tool" });
+    }
+    if (!payload || typeof payload !== "object") {
+      return res.status(400).json({ error: "payload is required" });
+    }
+    const stored = await repository.createProposal({
+      conversationId: context.conversationId,
+      userId: context.userId,
+      kind,
+      summary: typeof summary === "string" ? summary : null,
+      payload: JSON.stringify(payload),
+    });
+    approvals.emitTo(session, {
+      type: "proposal",
+      proposal: {
+        id: stored.id,
+        conversationId: stored.conversationId,
+        kind: stored.kind,
+        summary: stored.summary ?? null,
+        payload: stored.payload,
+        status: "pending",
+        resultSummary: null,
+        createdAt: stored.createdAt,
+      },
+    } as never);
+    res.status(201).json({ id: stored.id });
+  });
+
   router.get("/approvals/:id", async (req: Request, res: Response) => {
     const session = String(req.get("x-approval-session") ?? "");
     if (!session) {
@@ -1269,7 +1306,10 @@ export function registerAiRoutes(
         // One token carries this run's permission requests; the panel answers
         // them, and the CLI is told where to ask.
         const approvalSession = randomUUID();
-        approvals.attach(approvalSession, (event) => send(event));
+        approvals.attach(approvalSession, (event) => send(event), {
+          conversationId: conversation.id,
+          userId,
+        });
 
         const chatHistory = toChatHistory(history);
         // Images ride in the prompt as paths: the CLI reads them locally.
