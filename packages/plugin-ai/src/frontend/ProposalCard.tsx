@@ -14,6 +14,8 @@ interface ProposalCardProps {
     status: "applied" | "rejected",
     resultSummary?: string,
   ) => void;
+  /** An apply that threw: the reason, so the conversation can react to it. */
+  onFailed?: (id: number, message: string) => void;
 }
 
 function isDestructive(kind: string): boolean {
@@ -70,7 +72,11 @@ function asText(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-export function ProposalCard({ proposal, onResolved }: ProposalCardProps) {
+export function ProposalCard({
+  proposal,
+  onResolved,
+  onFailed,
+}: ProposalCardProps) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState<"apply" | "reject" | null>(null);
   const { hosts } = useHosts();
@@ -107,7 +113,9 @@ export function ProposalCard({ proposal, onResolved }: ProposalCardProps) {
       // hundreds of lines, which covered the screen.
       onResolved(proposal.id, "applied", result.summary);
     } catch (error) {
-      toast.error(getErrorMessage(error, t("ai.proposalApplyFailed")));
+      const message = getErrorMessage(error, t("ai.proposalApplyFailed"));
+      toast.error(message);
+      onFailed?.(proposal.id, message);
     } finally {
       setBusy(null);
     }

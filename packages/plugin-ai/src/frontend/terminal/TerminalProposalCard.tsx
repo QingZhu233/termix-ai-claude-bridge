@@ -11,6 +11,7 @@ interface TerminalProposalCardProps {
     status: "applied" | "rejected",
     resultSummary?: string,
   ) => void;
+  onFailed?: (id: number, message: string) => void;
 }
 
 /**
@@ -25,6 +26,13 @@ interface TerminalProposalCardProps {
 export function TerminalProposalCard({
   proposal,
   onResolved,
+  onFailed,
 }: TerminalProposalCardProps) {
-  return <ProposalCard proposal={proposal} onResolved={onResolved} />;
+  return (
+    <ProposalCard
+      proposal={proposal}
+      onResolved={onResolved}
+      onFailed={onFailed}
+    />
+  );
 }

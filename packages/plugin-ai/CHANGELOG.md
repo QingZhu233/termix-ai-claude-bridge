@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.1
+
+### Added
+
+- A proposal whose execution fails now hands the reason back: the panel starts a follow-up turn so the model can diagnose it and file a corrected proposal
+
+### Fixed
+
+- A failed command with no output no longer reads as a dangling colon
+
 ## 1.7.0
 
 ### Added

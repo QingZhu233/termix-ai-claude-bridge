@@ -338,7 +338,9 @@ export async function runCommandOnHost(
     if (result.code === 0 || result.code === null) {
       return { output: output || "(no output)" };
     }
-    return { error: `Exited with code ${result.code}: ${output}`.trim() };
+    return {
+      error: `Exited with code ${result.code}${output ? `: ${output}` : " (no output)"}`,
+    };
   } catch (error) {
     return {
       error: error instanceof Error ? error.message : String(error),

@@ -633,6 +633,11 @@ export function TerminalAiPanel({
               hostId={hostId}
               onRunInTerminal={onRunInTerminal}
               onResolved={handleResolved}
+              onFailed={(id, message) =>
+                setFollowUp(
+                  `【提案 #${id} 执行失败】\n${message}\n\n请诊断原因，修正后提交新的提案。`,
+                )
+              }
             />
           );
         })}
