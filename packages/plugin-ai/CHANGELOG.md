@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.5
+
+### Added
+
+- A background job that finishes starts the next turn by itself: the panel tells the model the exit code and asks it to read the log and carry on, so nobody has to sit and type "continue". Capped at eight chained turns; any manual message resets the count
+
 ## 1.7.4
 
 ### Added

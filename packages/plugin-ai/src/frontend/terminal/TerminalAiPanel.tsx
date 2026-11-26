@@ -80,9 +80,19 @@ export function TerminalAiPanel({
   const [runStartedAt, setRunStartedAt] = useState(Date.now());
   const [clock, setClock] = useState(Date.now());
   const [jobs, setJobs] = useState<
-    Array<{ hostId: number; jobId: string; state: string; exit: number | null; logBytes: number | null }>
+    Array<{
+      hostId: number;
+      jobId: string;
+      state: string;
+      exit: number | null;
+      logBytes: number | null;
+      notified?: boolean;
+    }>
   >([]);
   const queuedRef = useRef(false);
+  // Auto-continues chain (job ends -> next turn -> new job ...); cap them so a
+  // runaway loop cannot burn tokens unattended.
+  const autoTurnsRef = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
 
   /** Reads picked files as data URLs; the server writes them out for the CLI. */
@@ -393,6 +403,7 @@ export function TerminalAiPanel({
   );
 
   const handleSend = useCallback(() => {
+    autoTurnsRef.current = 0;
     const message = input.trim();
     if (!message || !providerId) return;
     setInput("");
@@ -452,9 +463,27 @@ export function TerminalAiPanel({
             const status = await getJobStatus(target.hostId, jobId);
             setJobs((current) =>
               current.map((entry) =>
-                entry.jobId === jobId ? { ...entry, ...status } : entry,
+                entry.jobId === jobId
+                  ? { ...entry, ...status, notified: true }
+                  : entry,
               ),
             );
+            // The job is done: start the next turn so nobody has to babysit.
+            if (
+              target.state === "running" &&
+              status.state !== "running" &&
+              !target.notified &&
+              autoTurnsRef.current < 8
+            ) {
+              autoTurnsRef.current += 1;
+              const outcome =
+                status.state === "finished"
+                  ? 'exit ' + String(status.exit)
+                  : "已丢失";
+              setFollowUp(
+                `【后台任务 ${jobId} 已结束 · ${outcome}】\n请用 termix_job_output 读取最后几行，核对结果，然后继续下一步；需要改动就提交新的提案。`,
+              );
+            }
           } catch {
             // Keep the last known state when a poll fails.
           }
