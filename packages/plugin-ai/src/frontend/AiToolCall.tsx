@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "@termix-ssh/plugin-sdk/frontend";
 import { ChevronDown, ChevronRight, Loader2, Wrench } from "lucide-react";
 import type { ToolActivity } from "./use-ai-stream";
@@ -23,6 +23,20 @@ export function AiToolCall({
   // spinner running forever after the conversation had finished.
   const pending = !("result" in tool) && streaming;
 
+  // Elapsed time is the cheapest way to tell a slow command from a slow model.
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!pending) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [pending]);
+  const seconds =
+    tool.durationMs != null
+      ? Math.round(tool.durationMs / 1000)
+      : tool.startedAt
+        ? Math.max(0, Math.round((now - tool.startedAt) / 1000))
+        : null;
+
   return (
     <div className="rounded-none border border-border bg-muted/50 text-xs">
       <button
@@ -39,6 +53,11 @@ export function AiToolCall({
         <span className="truncate">{toolLabel(tool.name)}</span>
         {pending && (
           <span className="text-muted-foreground">{t("ai.running")}</span>
+        )}
+        {seconds != null && (
+          <span className="ml-auto shrink-0 text-muted-foreground">
+            {seconds}s
+          </span>
         )}
       </button>
 

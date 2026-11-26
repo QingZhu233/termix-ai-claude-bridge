@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.7.2
+
+### Added
+
+- Tool cards show how long each call took, so a slow command is distinguishable from a slow model
+- The system prompt now asks for batched shell steps, background jobs for slow work, and no polling loops
+
 ## 1.7.1
 
 ### Added

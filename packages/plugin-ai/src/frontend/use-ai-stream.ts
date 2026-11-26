@@ -15,6 +15,10 @@ export interface ToolActivity {
   id: string;
   name: string;
   arguments: Record<string, unknown>;
+  /** When the call started, so the card can show how long it took. */
+  startedAt?: number;
+  /** Set once the result arrived. */
+  durationMs?: number;
   result?: unknown;
   /** Cluster Ops: each host's result, in the order they finished. */
   progress?: HostProgress[];
@@ -47,7 +51,12 @@ export function withResult(
   const next = [...tools];
   for (let i = next.length - 1; i >= 0; i -= 1) {
     if (next[i].name === name && !("result" in next[i])) {
-      next[i] = { ...next[i], result };
+      const startedAt = next[i].startedAt;
+      next[i] = {
+        ...next[i],
+        result,
+        ...(startedAt ? { durationMs: Date.now() - startedAt } : {}),
+      };
       break;
     }
   }
