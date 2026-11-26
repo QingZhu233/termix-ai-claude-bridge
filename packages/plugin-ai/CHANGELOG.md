@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.8
+
+### Changed
+
+- Approving a run_command proposal no longer types the script into your visible terminal: it runs on its own connection, the output is recorded, and the turn continues with that output
+- An approved change gets 15 minutes before the command is cut off, instead of 60 seconds
+
 ## 1.6.7
 
 ### Added

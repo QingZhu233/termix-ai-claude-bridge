@@ -248,7 +248,13 @@ export async function applyProposal(
       // ctx.ssh resolves the host for the approving user, with the same
       // connect-level access check, owner-key decryption and jump chain a
       // terminal gets.
-      const result = await runCommandOnHost(deps, hostId, command);
+      // An approved change installs things; give it room to finish.
+      const result = await runCommandOnHost(
+        deps,
+        hostId,
+        command,
+        15 * 60_000,
+      );
       if (result.error) {
         throw new Error(result.error);
       }
@@ -271,13 +277,14 @@ export async function runCommandOnHost(
   deps: ToolDeps,
   hostId: number,
   command: string,
+  timeoutMs = COMMAND_TIMEOUT_MS,
 ): Promise<{ output?: string; error?: string }> {
   try {
     const result = await deps.ssh.withConnection<
       Awaited<ReturnType<typeof execCommand>>,
       Client
     >(hostId, { pool: "ai", purpose: "fleet" }, (client) =>
-      execCommand(client, command, COMMAND_TIMEOUT_MS),
+      execCommand(client, command, timeoutMs),
     );
 
     const output = [result.stdout, result.stderr].filter(Boolean).join("\n");

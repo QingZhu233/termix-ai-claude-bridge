@@ -320,12 +320,20 @@ export function TerminalAiPanel({
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
   }, [state.assistantText, state.tools.length, history.length]);
 
+  const [followUp, setFollowUp] = useState<string | null>(null);
+
   const handleResolved = useCallback(
     (id: number, status: "applied" | "rejected", resultSummary?: string) => {
       setResolvedProposals((current) => ({
         ...current,
         [id]: { status, resultSummary },
       }));
+      // The change ran for real: hand the output back so the turn continues.
+      if (status === "applied" && resultSummary) {
+        setFollowUp(
+          `【提案 #${id} 已批准并执行】\n实际输出：\n${resultSummary}\n\n请基于上面的真实输出继续；需要再改动就提交新的提案。`,
+        );
+      }
     },
     [],
   );
@@ -386,6 +394,14 @@ export function TerminalAiPanel({
     setQueue(rest);
     sendNow(next.message, next.images);
   }, [queue, sendNow, state.streaming]);
+
+  // A settled proposal starts the next turn by itself.
+  useEffect(() => {
+    if (!followUp || state.streaming || !providerId) return;
+    const message = followUp;
+    setFollowUp(null);
+    sendNow(message, []);
+  }, [followUp, providerId, sendNow, state.streaming]);
 
   const hasDraft = input.trim().length > 0 || images.length > 0;
 
