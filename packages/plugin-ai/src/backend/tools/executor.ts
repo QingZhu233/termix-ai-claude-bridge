@@ -245,6 +245,15 @@ export async function applyProposal(
       const hostId = requireNumber(payload.hostId, "hostId");
       const command = requireString(payload.command, "command");
 
+      if (payload.background === true) {
+        const started = await startJobOnHost(deps, hostId, command);
+        if (started.error) throw new Error(started.error);
+        return {
+          ok: true,
+          summary: `job ${started.jobId} started on host ${hostId}; check it with termix_job_status`,
+        };
+      }
+
       // ctx.ssh resolves the host for the approving user, with the same
       // connect-level access check, owner-key decryption and jump chain a
       // terminal gets.
@@ -273,6 +282,44 @@ export async function applyProposal(
  * Runs one approved command over this plugin's SSH pool, mirroring how an
  * automation run_command step executes.
  */
+/**
+ * Starts a command as a detached job and returns its id at once, so an
+ * approved install does not hold the request (or the turn) open.
+ */
+export async function startJobOnHost(
+  deps: ToolDeps,
+  hostId: number,
+  command: string,
+): Promise<{ jobId?: string; error?: string }> {
+  const encoded = Buffer.from(command, "utf8").toString("base64");
+  const script = [
+    "set -e",
+    "id=$(date +%s)-$RANDOM",
+    "d=/tmp/termix-jobs/$id",
+    'mkdir -p "$d"',
+    `printf %s '${encoded}' | base64 -d > "$d/cmd.sh"`,
+    'chmod +x "$d/cmd.sh"',
+    `setsid bash -c 'bash "$0" > "$1/log" 2>&1; echo $? > "$1/status"' "$d/cmd.sh" "$d" >/dev/null 2>&1 < /dev/null &`,
+    "echo \"$id\"",
+  ].join("\n");
+
+  try {
+    const result = await deps.ssh.withConnection<
+      Awaited<ReturnType<typeof execCommand>>,
+      Client
+    >(hostId, { pool: "ai", purpose: "fleet" }, (client) =>
+      execCommand(client, script, COMMAND_TIMEOUT_MS),
+    );
+    const jobId = (result.stdout ?? "").trim().split(/\s+/).pop();
+    if (!jobId) return { error: result.stderr?.trim() || "No job id returned" };
+    return { jobId };
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
 export async function runCommandOnHost(
   deps: ToolDeps,
   hostId: number,

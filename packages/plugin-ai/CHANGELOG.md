@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.7.0
+
+### Added
+
+- A background job started by an approved proposal now shows itself in the panel: job id, running or finished with its exit code, and log size, refreshed every five seconds
+
+## 1.6.9
+
+### Added
+
+- Background jobs: termix_run_background starts a detached command and returns a job id, termix_job_status reports whether it is still running, termix_job_output tails its log. Slow installs no longer block a turn.
+- A proposal may ask to run in the background; approving it starts the job and hands back the job id
+
 ## 1.6.8
 
 ### Changed

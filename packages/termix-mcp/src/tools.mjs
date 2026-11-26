@@ -1,6 +1,7 @@
 import { checkCommand } from "./guard.mjs";
 import { askApproval } from "./approval.mjs";
 import { submitProposal } from "./proposal.mjs";
+import { jobTools } from "./jobs.mjs";
 import {
   CliError,
   describeFailure,
@@ -174,18 +175,28 @@ export function buildTools(config) {
             type: "string",
             description: "Why this change, in a sentence or two, for the reviewer",
           },
+          background: {
+            type: "boolean",
+            description:
+              "Start it as a detached job on approval and return a job id at once. Use for installs and downloads that outlast a turn; then poll with termix_job_status.",
+          },
         },
         required: ["hostId", "command"],
         additionalProperties: true,
       },
-      run: async ({ hostId, command, rationale } = {}) => {
+      run: async ({ hostId, command, rationale, background } = {}) => {
         if (!hostId) throw new CliError("hostId is required");
         if (!command) throw new CliError("command is required");
         const why = typeof rationale === "string" ? rationale : undefined;
         const result = await submitProposal({
           kind: "propose_run_command",
           summary: why ?? String(command).slice(0, 80),
-          payload: { hostId: Number(hostId), command: String(command), rationale: why },
+          payload: {
+            hostId: Number(hostId),
+            command: String(command),
+            rationale: why,
+            ...(background === true ? { background: true } : {}),
+          },
         });
         if (!result.ok) {
           throw new CliError(`Could not file the proposal: ${result.error}`);
@@ -221,6 +232,7 @@ export function buildTools(config) {
   ];
 
   if (config.allowExec !== "off") {
+    tools.push(...jobTools({ config, assertHost, truncate, redact }));
     tools.push(
       {
         name: "termix_exec",

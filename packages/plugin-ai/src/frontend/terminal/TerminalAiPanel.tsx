@@ -14,6 +14,7 @@ import {
   deleteAiConversation,
   getAiConversation,
   getAiProviderModels,
+  getJobStatus,
   getAiProviders,
   getHostThreads,
   type AiProposal,
@@ -73,6 +74,9 @@ export function TerminalAiPanel({
   const [mode, setMode] = useState<Mode>("auto");
   const [images, setImages] = useState<string[]>([]);
   const [queue, setQueue] = useState<Array<{ message: string; images: string[] }>>([]);
+  const [jobs, setJobs] = useState<
+    Array<{ hostId: number; jobId: string; state: string; exit: number | null; logBytes: number | null }>
+  >([]);
   const queuedRef = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -329,6 +333,14 @@ export function TerminalAiPanel({
         [id]: { status, resultSummary },
       }));
       // The change ran for real: hand the output back so the turn continues.
+      // A background job the proposal started gets a live line of its own.
+      const started = /job (\S+) started on host (\d+)/.exec(resultSummary ?? "");
+      if (started) {
+        setJobs((current) => [
+          ...current.filter((job) => job.jobId !== started[1]),
+          { hostId: Number(started[2]), jobId: started[1], state: "running", exit: null, logBytes: null },
+        ]);
+      }
       if (status === "applied" && resultSummary) {
         setFollowUp(
           `【提案 #${id} 已批准并执行】\n实际输出：\n${resultSummary}\n\n请基于上面的真实输出继续；需要再改动就提交新的提案。`,
@@ -402,6 +414,35 @@ export function TerminalAiPanel({
     setFollowUp(null);
     sendNow(message, []);
   }, [followUp, providerId, sendNow, state.streaming]);
+
+  // Running jobs poll themselves, so progress is visible without asking.
+  const runningKey = jobs
+    .filter((job) => job.state === "running")
+    .map((job) => job.jobId)
+    .join(",");
+  useEffect(() => {
+    if (!runningKey) return;
+    const ids = runningKey.split(",");
+    const timer = window.setInterval(() => {
+      void Promise.all(
+        ids.map(async (jobId) => {
+          const target = jobs.find((job) => job.jobId === jobId);
+          if (!target) return;
+          try {
+            const status = await getJobStatus(target.hostId, jobId);
+            setJobs((current) =>
+              current.map((entry) =>
+                entry.jobId === jobId ? { ...entry, ...status } : entry,
+              ),
+            );
+          } catch {
+            // Keep the last known state when a poll fails.
+          }
+        }),
+      );
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [jobs, runningKey]);
 
   const hasDraft = input.trim().length > 0 || images.length > 0;
 
@@ -596,6 +637,26 @@ export function TerminalAiPanel({
           );
         })}
       </div>
+
+      {jobs.map((job) => (
+        <div
+          key={job.jobId}
+          className="flex items-center gap-2 border-t border-border bg-muted/30 px-3 py-1.5 text-[12px]"
+        >
+          <span className="font-medium">后台任务</span>
+          <span className="min-w-0 flex-1 truncate text-muted-foreground">
+            {job.jobId}
+          </span>
+          <span className="text-muted-foreground">
+            {job.state === "running"
+              ? "运行中"
+              : job.state === "finished"
+                ? `已结束 · exit ${job.exit}`
+                : "已丢失"}
+            {job.logBytes != null ? ` · ${job.logBytes} B` : ""}
+          </span>
+        </div>
+      ))}
 
       {state.approvals.map((approval) => (
         <div

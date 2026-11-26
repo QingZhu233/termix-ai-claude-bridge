@@ -256,6 +256,23 @@ async function getAiConversations(): Promise<AiConversation[]> {
   }
 }
 
+export interface JobStatus {
+  state: "running" | "finished" | "missing";
+  exit: number | null;
+  logBytes: number | null;
+}
+
+export async function getJobStatus(
+  hostId: number,
+  jobId: string,
+): Promise<JobStatus> {
+  try {
+    return (await api().get(`/jobs/${hostId}/${jobId}`)).data;
+  } catch (error) {
+    throw apiError(error, "read the job");
+  }
+}
+
 export async function decideApproval(
   id: string,
   decision: "allow" | "deny",

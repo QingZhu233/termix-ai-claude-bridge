@@ -200,6 +200,9 @@ export async function* runClaude(
     "mcp__termix__termix_plugins",
     // Filing a proposal changes nothing: the reviewer still decides.
     "mcp__termix__propose_run_command",
+    "mcp__termix__termix_run_background",
+    "mcp__termix__termix_job_status",
+    "mcp__termix__termix_job_output",
     "WebFetch",
     "WebSearch",
     "Read",

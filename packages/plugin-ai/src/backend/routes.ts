@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PluginContext } from "@termix-ssh/plugin-sdk/backend";
 import { createApprovalHub } from "./approvals.js";
+import { registerJobRoutes } from "./jobs-route.js";
 import { buildSystemPrompt } from "./context.js";
 import { normalizeEngine, runAssistant } from "./runtime/index.js";
 import { readClaudeConfig } from "./runtime/claude-config.js";
@@ -192,6 +193,12 @@ export function registerAiRoutes(
     audit: ctx.audit,
     operations: ctx.operations,
   };
+
+  registerJobRoutes(router, {
+    requireUse: ctx.rbac.require("use") as never,
+    gate,
+    toolDeps,
+  });
 
   const logError = (message: string, error: unknown) =>
     ctx.log.error(
