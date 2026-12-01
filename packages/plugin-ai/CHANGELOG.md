@@ -1,3 +1,14 @@
+## 2.0.2
+
+### Fixed
+
+- The MCP bridge could not start under Plugin API 2: the plugin host runs in Node's permission model, which Node copies into NODE_OPTIONS for every child, so the bridge started restricted and exited at once (CONNECTION_CLOSED). The CLI now starts through a small batch file that clears NODE_OPTIONS first.
+- The system prompt travels in a file (`--append-system-prompt-file`), which keeps the command line short enough to pass through a shell.
+
+### Added
+
+- The bridge is embedded in the plugin bundle and written to the plugin's data folder on activation, so packaging no longer has to keep a vendor directory.
+
 ## 2.0.1
 
 ### Fixed

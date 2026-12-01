@@ -1,12 +1,15 @@
 import { spawn, spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { homedir } from "node:os";
 import type { EngineEvent, EngineOptions } from "../engine.js";
 import type { ChatMessage } from "../providers/types.js";
 import type { SessionStore } from "./index.js";
 import { resolveClaudeChoice } from "./claude-config.js";
 import { childEnv, resolveClaudeCommand } from "./claude-resolve.js";
+import { mcpEntryPath } from "./mcp-files.js";
 
 /**
  * The Claude runtime: hand the turn to the local `claude` CLI instead of
@@ -31,27 +34,13 @@ export function resolveClaudeExe(): string | null {
   return resolveClaudeCommand()?.command ?? null;
 }
 /** The termix-mcp entry, resolved next to this plugin's own install. */
-function resolveTermixMcp(): string | null {
-  const here = dirname(fileURLToPath(import.meta.url));
-  const candidates: string[] = [
-    // Shipped inside the plugin by scripts/bundle-cli.mjs.
-    join(here, "vendor", "termix-mcp", "bin", "termix-mcp.mjs"),
-    join(here, "..", "dist", "vendor", "termix-mcp", "bin", "termix-mcp.mjs"),
-    // A checkout, for development.
-    join(process.cwd(), "..", "termix-mcp", "bin", "termix-mcp.mjs"),
-    join(process.env.USERPROFILE || "", "Documents", "deepseek-harness", "default-workspace", "termix-mcp", "bin", "termix-mcp.mjs"),
-  ];
-
-  // A plugin process may only read its own folder, so probing is best effort.
-  for (const candidate of candidates) {
-    try {
-      if (existsSync(candidate)) return candidate;
-    } catch {
-      // Outside the readable set; try the next one.
-    }
-  }
+/** Where the bridge was written on activation; the CLI spawns it from there. */
+function resolveTermixMcp(): { command: string; args: string[] } | null {
   const override = process.env.TERMIX_MCP_ENTRY;
-  return override || null;
+  if (override) return { command: process.execPath, args: [override] };
+  const entry = mcpEntryPath();
+  if (!entry) return null;
+  return { command: process.execPath, args: [entry] };
 }
 
 /** How many stored turns to replay into the prompt. */
@@ -180,7 +169,8 @@ export async function compactClaudeSession(options: {
   ];
 
   const env = childEnv();
-  const child = spawn(resolved.command, [...resolved.baseArgs, ...args], {
+  const launch = launchSpec(resolved, runDir);
+  const child = spawn(launch.command, [...launch.baseArgs, ...args], {
     env,
     shell: false,
     windowsHide: true,
@@ -234,6 +224,38 @@ export async function compactClaudeSession(options: {
  * Streams one Claude run as Termix's own event vocabulary, so the existing
  * chat UI renders it without knowing which engine answered.
  */
+/**
+ * Spawns the CLI through a small batch file on Windows.
+ *
+ * The plugin host runs us under Node's permission model, and Node writes those
+ * flags into NODE_OPTIONS for every child. The CLI then starts the MCP bridge
+ * with them, and the bridge dies on startup. A shell in between clears them,
+ * and a shell is not a Node process, so nothing puts them back.
+ */
+function launchSpec(
+  resolved: { command: string; baseArgs: string[] },
+  runDir: string | null,
+): { command: string; baseArgs: string[] } {
+  if (process.platform !== "win32" || !runDir) return resolved;
+  try {
+    const launcher = join(runDir, "claude-run.cmd");
+    writeFileSync(
+      launcher,
+      [
+        "@echo off",
+        'set "NODE_OPTIONS="',
+        'set "NODE_PATH="',
+        '"' + resolved.command + '" %*',
+        "",
+      ].join("\r\n"),
+      "utf8",
+    );
+    return { command: "cmd.exe", baseArgs: ["/d", "/s", "/c", launcher] };
+  } catch {
+    return resolved;
+  }
+}
+
 export async function* runClaude(
   options: EngineOptions,
   store?: SessionStore,
@@ -255,11 +277,38 @@ export async function* runClaude(
     ? JSON.stringify({
         mcpServers: {
           termix: {
-            command: process.execPath,
-            args: [mcpEntry],
+            command: mcpEntry.command,
+            args: mcpEntry.args,
             ...(approval
               ? {
                   env: {
+                    // The CLI replaces the child's environment with this map,
+                    // so the basics node needs to find its home stay in. The
+                    // plugin process may carry a minimal environment, which is
+                    // why the home directory is computed, not copied.
+                    USERPROFILE: homedir(),
+                    HOME: homedir(),
+                    APPDATA:
+                      process.env.APPDATA || join(homedir(), "AppData", "Roaming"),
+                    LOCALAPPDATA:
+                      process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"),
+                    ...Object.fromEntries(
+                      [
+                        "PATH",
+                        "USERPROFILE",
+                        "HOMEDRIVE",
+                        "HOMEPATH",
+                        "HOME",
+                        "APPDATA",
+                        "LOCALAPPDATA",
+                        "SystemRoot",
+                        "TEMP",
+                        "TMP",
+                        "ComSpec",
+                      ]
+                        .filter((key) => process.env[key])
+                        .map((key) => [key, process.env[key] as string]),
+                    ),
                     TERMIX_APPROVAL_URL: approval.url,
                     TERMIX_APPROVAL_SESSION: approval.session,
                     TERMIX_APPROVAL_AUTO:
@@ -271,6 +320,18 @@ export async function* runClaude(
         },
       })
     : null;
+
+  // --mcp-config takes a path in CLI 1.3, not a JSON string.
+  let mcpConfigPath: string | null = null;
+  if (mcpConfig && mcpEntry) {
+    const candidate = join(dirname(mcpEntry.args[0]), "claude-mcp.json");
+    try {
+      writeFileSync(candidate, mcpConfig, "utf8");
+      mcpConfigPath = candidate;
+    } catch {
+      mcpConfigPath = null;
+    }
+  }
 
   // Reading is free; anything that changes a host goes through the panel.
   const READ_TOOLS = [
@@ -332,6 +393,17 @@ export async function* runClaude(
   const latestTurn = options.history[options.history.length - 1];
   const question = latestTurn?.role === "user" ? latestTurn.content : "";
 
+  const runDir = mcpEntry ? dirname(mcpEntry.args[0]) : null;
+  let systemPromptFile = "";
+  if (runDir && options.system) {
+    systemPromptFile = join(runDir, "claude-system.md");
+    try {
+      writeFileSync(systemPromptFile, baseSystem, "utf8");
+    } catch {
+      systemPromptFile = "";
+    }
+  }
+
   const args = [
     "-p",
     "--output-format",
@@ -340,14 +412,24 @@ export async function* runClaude(
     "--include-partial-messages",
     ...permissionArgs,
     // A resumed session already carries the system prompt and the history.
-    ...(resumeId ? ["--resume", resumeId] : ["--append-system-prompt", baseSystem]),
+    ...(resumeId
+      ? ["--resume", resumeId]
+      : systemPromptFile
+        ? ["--append-system-prompt-file", systemPromptFile]
+        : ["--append-system-prompt", baseSystem]),
     // A cc-switch alias ("claude-opus-5[1M]") is a real --model value; the
     // placeholder "claude" only means "no choice was made".
     ...(options.model && options.model !== "claude"
       ? ["--model", resolveClaudeChoice(options.model)]
       : []),
-    ...(mcpConfig
-      ? ["--mcp-config", mcpConfig, "--strict-mcp-config", "--allowedTools", allowedTools]
+    ...(mcpConfigPath
+      ? [
+          "--mcp-config",
+          mcpConfigPath,
+          "--strict-mcp-config",
+          "--allowedTools",
+          allowedTools,
+        ]
       : []),
   ];
 
@@ -360,7 +442,8 @@ export async function* runClaude(
     if (options.config.baseUrl) env.ANTHROPIC_BASE_URL = String(options.config.baseUrl);
   }
 
-  const child = spawn(resolved.command, [...resolved.baseArgs, ...args], {
+  const launch = launchSpec(resolved, runDir);
+  const child = spawn(launch.command, [...launch.baseArgs, ...args], {
     env,
     shell: false,
     windowsHide: true,

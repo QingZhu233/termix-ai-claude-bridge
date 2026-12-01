@@ -1,3 +1,10 @@
+// The same bundle doubles as the MCP server the Claude CLI spawns: with
+// --mcp it answers JSON-RPC on stdio instead of activating as a plugin.
+if (process.argv[2] === "--mcp") {
+  const { startServer } = await import("../../../termix-mcp/src/server.mjs");
+  startServer();
+}
+
 import { createExposureExplainer } from "./exposure/explain.js";
 import { createExposureRepository } from "./exposure/repository.js";
 import { createExposureService } from "./exposure/service.js";
@@ -21,6 +28,7 @@ import {
 import { createAgentStore } from "./agents/store.js";
 import { registerOpsRoutes } from "./ops/routes.js";
 import { registerAiRoutes } from "./routes.js";
+import { materializeMcp } from "./runtime/mcp-files.js";
 import { registerUsageRoutes } from "./usage.js";
 import { createTaskRepository } from "./tasks/repository.js";
 import { registerTaskRoutes } from "./tasks/routes.js";
@@ -31,6 +39,8 @@ import { createTaskService } from "./tasks/service.js";
 const EXPIRY_CHECK_MS = 5 * 60 * 1000;
 
 export async function activate(ctx: PluginContext) {
+  // The bridge is embedded in this bundle; write it where the CLI can spawn it.
+  await materializeMcp(ctx).catch(() => undefined);
   // A crash in a plugin process takes the whole plugin down; make sure the
   // log says what happened instead of dumping an inspected object.
   process.on("uncaughtException", (error) => {

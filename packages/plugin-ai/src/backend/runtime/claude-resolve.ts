@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
+import { homedir } from "node:os";
 
 /** How the CLI is started: a command plus any arguments that precede ours. */
 export interface ClaudeCommand {
@@ -16,16 +17,27 @@ const CLI_JS = join("@anthropic-ai", "claude-code", "cli.js");
  */
 export function childEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
-  const options = env.NODE_OPTIONS || "";
-  if (options) {
-    env.NODE_OPTIONS = options
-      .split(/\s+/)
-      .filter(
-        (part) =>
-          part && !part.startsWith("--permission") && !part.startsWith("--allow-"),
-      )
-      .join(" ");
-  }
+  // The plugin host starts us with a small, sandboxed environment; children
+  // need the Windows basics, or the CLI cannot locate itself or its config.
+  delete env.NODE_OPTIONS;
+  delete env.NODE_PATH;
+  delete env.ELECTRON_RUN_AS_NODE;
+  delete env.ELECTRON_NO_ATTACH_CONSOLE;
+
+  const home = env.USERPROFILE || env.HOME || homedir();
+  env.USERPROFILE = home;
+  env.HOME = home;
+  env.HOMEDRIVE = env.HOMEDRIVE || home.slice(0, 2);
+  env.HOMEPATH = env.HOMEPATH || home.slice(2);
+  env.APPDATA = env.APPDATA || join(home, "AppData", "Roaming");
+  env.LOCALAPPDATA = env.LOCALAPPDATA || join(home, "AppData", "Local");
+  env.TEMP = env.TEMP || env.TMP || join(env.LOCALAPPDATA, "Temp");
+  env.TMP = env.TMP || env.TEMP;
+  env.SystemRoot = env.SystemRoot || "C:\\Windows";
+  env.windir = env.windir || env.SystemRoot;
+  env.ComSpec = env.ComSpec || join(env.SystemRoot, "System32", "cmd.exe");
+  env.PATH = env.PATH || [join(env.SystemRoot, "System32"), env.SystemRoot].join(";");
+  env.USERNAME = env.USERNAME || home.split(/[\\/]/).pop() || "user";
   return env;
 }
 
