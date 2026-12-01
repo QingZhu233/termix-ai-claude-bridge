@@ -1,4 +1,3 @@
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -22,15 +21,9 @@ export interface StoredImage {
   name: string;
 }
 
-export function imageDir(): string {
-  const dir = join(homedir(), ".termix-ai", "images");
-  mkdirSync(dir, { recursive: true });
-  return dir;
-}
-
-export function persistImages(images: unknown): StoredImage[] {
+export function persistImages(images: unknown, dir: string): StoredImage[] {
   if (!Array.isArray(images)) return [];
-  const dir = imageDir();
+  mkdirSync(dir, { recursive: true });
 
   const stored: StoredImage[] = [];
   for (const entry of images.slice(0, MAX_IMAGES)) {
@@ -72,9 +65,8 @@ export function splitImages(content: string): { text: string; names: string[] } 
 }
 
 /** The panel needs bytes it can put in an <img>, so these come back inline. */
-export function readImageDataUrls(names: string[]): string[] {
+export function readImageDataUrls(names: string[], dir: string): string[] {
   if (names.length === 0) return [];
-  const dir = imageDir();
   const urls: string[] = [];
   for (const name of names) {
     try {

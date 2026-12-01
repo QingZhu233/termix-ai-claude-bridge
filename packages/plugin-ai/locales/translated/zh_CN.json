@@ -135,16 +135,6 @@
       "autoOpsPreferences": {
         "label": "值守偏好"
       },
-      "engine": {
-        "label": "推理引擎",
-        "description": "用哪个循环回答：内置循环，或本机的 Claude Code CLI（直接用它当前的 cc-switch 配置）。",
-        "builtin": "内置",
-        "claude": "Claude Code CLI"
-      },
-      "claudeAutoApprove": {
-        "label": "自动模式",
-        "description": "自动模式下命令直接执行。只有可能毁机器的少数命令（rm -rf /、mkfs、dd、shutdown、清空防火墙）仍会询问。关掉此项则全部每次确认。"
-      },
       "companionAutoOpen": {
         "label": "随终端打开助手面板",
         "description": "当在启用了该功能的主机上打开终端时，显示助手面板。"
@@ -163,6 +153,16 @@
       "companionEdgeButton": {
         "label": "助手面板边缘按钮",
         "description": "在终端边缘显示一个小按钮，用于打开面板。"
+      },
+      "engine": {
+        "label": "推理引擎",
+        "description": "用哪个循环回答：内置循环，或本机的 Claude Code CLI（直接用它当前的 cc-switch 配置）。",
+        "builtin": "内置",
+        "claude": "Claude Code CLI"
+      },
+      "claudeAutoApprove": {
+        "label": "自动模式",
+        "description": "自动模式下命令直接执行。只有可能毁机器的少数命令（rm -rf /、mkfs、dd、shutdown、清空防火墙）仍会询问。关掉此项则全部每次确认。"
       }
     }
   },

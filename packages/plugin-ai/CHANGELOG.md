@@ -1,198 +1,49 @@
-# Changelog
-
-## 1.7.5
-
-### Added
-
-- A background job that finishes starts the next turn by itself: the panel tells the model the exit code and asks it to read the log and carry on, so nobody has to sit and type "continue". Capped at eight chained turns; any manual message resets the count
-
-## 1.7.4
-
-### Added
-
-- Compress button in the panel header: a long thread is summarised into a handoff and the next turn starts a fresh Claude session from it, which is what brings the per-call cost back down
-
-## 1.7.3
-
-### Added
-
-- A live status line at the end of the transcript while a turn runs: whether the model is thinking or a tool is executing, and for how long
-
-### Fixed
-
-- Messages queued behind a run could stay stranded if that run ended before it started; an idle panel now always clears the guard
-
-## 1.7.2
-
-### Added
-
-- Tool cards show how long each call took, so a slow command is distinguishable from a slow model
-- The system prompt now asks for batched shell steps, background jobs for slow work, and no polling loops
-
-## 1.7.1
-
-### Added
-
-- A proposal whose execution fails now hands the reason back: the panel starts a follow-up turn so the model can diagnose it and file a corrected proposal
-
-### Fixed
-
-- A failed command with no output no longer reads as a dangling colon
-
-## 1.7.0
-
-### Added
-
-- A background job started by an approved proposal now shows itself in the panel: job id, running or finished with its exit code, and log size, refreshed every five seconds
-
-## 1.6.9
-
-### Added
-
-- Background jobs: termix_run_background starts a detached command and returns a job id, termix_job_status reports whether it is still running, termix_job_output tails its log. Slow installs no longer block a turn.
-- A proposal may ask to run in the background; approving it starts the job and hands back the job id
-
-## 1.6.8
+## 2.0.0
 
 ### Changed
 
-- Approving a run_command proposal no longer types the script into your visible terminal: it runs on its own connection, the output is recorded, and the turn continues with that output
-- An approved change gets 15 minutes before the command is cut off, instead of 60 seconds
-
-## 1.6.7
+- Ported to Plugin API 2 (Termix 26.11.2+); each plugin runs in its own process, so the bundled CLI is spawned as a plain child process instead of a worker thread
+- Removed the worker-thread path, which a plugin process may not use
 
 ### Added
 
-- The Claude engine can file change proposals: a new propose_run_command MCP tool stores a pending proposal and shows it as a card, and nothing runs until someone approves it
-- Proposals filed this way go through Termix's existing apply path, as the approving user
+- Claude Code CLI engine with per-thread sessions and cc-switch model aliases
+- Approval cards for every change the model wants to make
+- Change proposals filed from the Claude side, applied server-side and continued in the conversation
+- Background jobs with live status cards and automatic continuation
+- Thread management per host, and image input stored per conversation
 
-## 1.6.6
+## 1.4.4
 
 ### Fixed
 
-- Pictures sent with a message show up in the transcript again: the live history dropped them even though they were saved and read by the model
+- The assistant's Termix CLI is 1.3.2, so running commands works on Windows hosts
 
-## 1.6.5
-
-### Fixed
-
-- Wide tables in a reply can now be scrolled to the right instead of being clipped: the table sits in a bounded box with a visible thin scrollbar, and the message bubble no longer stretches past the panel
-
-## 1.6.4
-
-### Added
-
-- A thread bar in the AI tab: pick a past conversation, start a new one, delete the open one
-- Every conversation remembers the servers it was bound to; switching restores both the transcript and that selection, and the history list names them
-
-## 1.6.3
-
-### Added
-
-- The AI tab composer takes pictures too: paste or pick, up to four, shown as thumbnails and kept with the conversation
-- Its send button is the same round one as the terminal panel
-
-## 1.6.2
+## 1.4.3
 
 ### Fixed
 
-- Pressing send while a turn was running stopped the turn and swallowed the picture; the message and its images are now queued and sent when the turn ends
-- An empty composer still turns the round button into stop
+- With the assistant on, the tabs and other plugins no longer disappear on Termix 26.11.2. The docked assistant now sits over the page instead of pushing it over
+- The AI tab no longer closes right after it opens, such as from the mobile app, before the AI settings have loaded
 
-## 1.6.1
-
-### Changed
-
-- The composer is one bordered card: thumbnails grow from the top, then the text, then a row with attach, mode, model and a round send button
-- The mode and model pickers moved out of the panel header into that row
-- Token counts for the last turn show under the composer
-
-## 1.6.0
-
-### Added
-
-- Paste an image from the clipboard with Ctrl+V; the picture is kept with the thread and shown again when it reopens
-- Images live in ~/.termix-ai/images so a resumed conversation can still read them
-
-### Changed
-
-- An image on its own is no longer a message: type something too
-
-## 1.5.9
-
-### Added
-
-- Paste or pick up to four images in the terminal assistant; they are written next to the CLI and read with its Read tool
-
-## 1.5.8
-
-### Changed
-
-- 自动 now lets the model decide: no permission bridge, no cards
-- 保护 keeps the destructive-command check for people who want one gate
-- 手动 asks for every call
-
-## 1.5.7
-
-### Changed
-
-- Auto mode now runs write commands too. Only a destructive list (rm -rf /, mkfs, dd to a device, shutdown, flushing firewall rules, force push) still asks
-- Bypass never asks at all
-
-## 1.5.6
-
-### Added
-
-- Permission-mode switch in the panel: 自动 (reads and edits run, risky changes ask), 手动 (everything asks), 全自动 (never asks)
-- Auto mode also allows Claude's own read tools (WebFetch, WebSearch, Read, Glob, Grep)
-
-## 1.5.5
-
-### Added
-
-- A running chip in the terminal assistant header, so a long turn is visible even when the transcript is scrolled
-
-## 1.5.4
-
-### Changed
-
-- The terminal assistant panel uses 13px text and roomier controls, so it stays readable in a maximised window
-
-## 1.5.3
-
-### Added
-
-- Auto mode: read-only commands run without a permission card; anything that changes a host still asks
-- A setting to turn auto mode off
+## 1.4.2
 
 ### Fixed
 
-- A tool result now attaches to the card that requested it instead of staying on running
+- The bundled Termix CLI is 1.3.1, which drops an old zod with a known security problem
 
-## 1.5.2
-
-### Added
-
-- Delete the open thread from the terminal panel (×), after a confirmation
-
-## 1.5.1
-
-### Fixed
-
-- The terminal panel keeps its thread switcher and the new-chat button on narrow panels
-- A permission request now renders as an allow/deny card above the composer
-
-## 1.5.0
-
-### Added
-
-- An Agent engine setting on the assistant: Built-in (the shipped loop) or Claude Code CLI
-- The Claude Code engine hands each turn to the local `claude` CLI, which brings its own agent loop, tool discipline and session memory; Termix still stores the transcript and renders the run
-- Tools reach hosts through the local `termix-mcp` server, so the model never needs a shell on this machine
+## 1.4.1
 
 ### Changed
 
-- `runAssistant` picks the engine per turn; the built-in loop is unchanged and remains the default
+- Runs in its own process with only the access it needs (plugin API 2, needs Termix 26.11.2)
+- The assistant beside a terminal fills the box the terminal gives it, so it shows in the right place when it draws in its own frame (needs Termix 26.11.2)
+- Form fields use the same background as the rest of Termix
+
+### Fixed
+
+- Save as preset button now matches the Save button size
+- Termix CLI tool calls now work in the desktop app, where they run in a worker thread
 
 ## 1.4.0
 

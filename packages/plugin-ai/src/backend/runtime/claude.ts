@@ -1,10 +1,12 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { EngineEvent, EngineOptions } from "../engine.js";
 import type { ChatMessage } from "../providers/types.js";
 import type { SessionStore } from "./index.js";
 import { resolveClaudeChoice } from "./claude-config.js";
+import { childEnv, resolveClaudeCommand } from "./claude-resolve.js";
 
 /**
  * The Claude runtime: hand the turn to the local `claude` CLI instead of
@@ -26,43 +28,30 @@ const EXE_TAIL = join(
 
 /** Claude Code ships a native binary; use it directly so argv needs no shell. */
 export function resolveClaudeExe(): string | null {
-  const override = process.env.CLAUDE_CODE_EXE;
-  if (override && existsSync(override)) return override;
-
-  // Termix's backend is not a node.exe, so process.execPath points at the app.
-  // Ask PATH where the shim lives and look for the package beside it.
-  const pathDirs = (process.env.PATH || "")
-    .split(process.platform === "win32" ? ";" : ":")
-    .filter(Boolean);
-  const candidates: string[] = [
-    join(process.env.USERPROFILE || "", ".local", "bin", "claude.exe"),
-    join(process.env.APPDATA || "", "npm", EXE_TAIL),
-    join(process.env.LOCALAPPDATA || "", "npm", EXE_TAIL),
-  ];
-  for (const dir of pathDirs) {
-    candidates.push(join(dir, "claude.exe"));
-    candidates.push(join(dir, EXE_TAIL));
-  }
-  return candidates.find((candidate) => existsSync(candidate)) || null;
+  return resolveClaudeCommand()?.command ?? null;
 }
-
 /** The termix-mcp entry, resolved next to this plugin's own install. */
 function resolveTermixMcp(): string | null {
-  const override = process.env.TERMIX_MCP_ENTRY;
-  if (override && existsSync(override)) return override;
-  const candidates = [
+  const here = dirname(fileURLToPath(import.meta.url));
+  const candidates: string[] = [
+    // Shipped inside the plugin by scripts/bundle-cli.mjs.
+    join(here, "vendor", "termix-mcp", "bin", "termix-mcp.mjs"),
+    join(here, "..", "dist", "vendor", "termix-mcp", "bin", "termix-mcp.mjs"),
+    // A checkout, for development.
     join(process.cwd(), "..", "termix-mcp", "bin", "termix-mcp.mjs"),
-    join(
-      process.env.USERPROFILE || "",
-      "Documents",
-      "deepseek-harness",
-      "default-workspace",
-      "termix-mcp",
-      "bin",
-      "termix-mcp.mjs",
-    ),
+    join(process.env.USERPROFILE || "", "Documents", "deepseek-harness", "default-workspace", "termix-mcp", "bin", "termix-mcp.mjs"),
   ];
-  return candidates.find((candidate) => existsSync(candidate)) || null;
+
+  // A plugin process may only read its own folder, so probing is best effort.
+  for (const candidate of candidates) {
+    try {
+      if (existsSync(candidate)) return candidate;
+    } catch {
+      // Outside the readable set; try the next one.
+    }
+  }
+  const override = process.env.TERMIX_MCP_ENTRY;
+  return override || null;
 }
 
 /** How many stored turns to replay into the prompt. */
@@ -164,8 +153,8 @@ export async function compactClaudeSession(options: {
   store?: SessionStore;
   model?: string;
 }): Promise<{ ok: boolean; message: string }> {
-  const exe = resolveClaudeExe();
-  if (!exe) {
+  const resolved = resolveClaudeCommand();
+  if (!resolved) {
     return { ok: false, message: "Claude Code was not found." };
   }
   const { conversationId, store } = options;
@@ -190,8 +179,8 @@ export async function compactClaudeSession(options: {
       : []),
   ];
 
-  const env = { ...process.env };
-  const child = spawn(exe, args, {
+  const env = childEnv();
+  const child = spawn(resolved.command, [...resolved.baseArgs, ...args], {
     env,
     shell: false,
     windowsHide: true,
@@ -251,8 +240,8 @@ export async function* runClaude(
   approval?: { url: string; session: string; auto?: boolean },
   mode: "manual" | "auto" | "guard" = "auto",
 ): AsyncGenerator<EngineEvent> {
-  const exe = resolveClaudeExe();
-  if (!exe) {
+  const resolved = resolveClaudeCommand();
+  if (!resolved) {
     yield {
       type: "error",
       message:
@@ -362,7 +351,7 @@ export async function* runClaude(
       : []),
   ];
 
-  const env = { ...process.env };
+  const env = childEnv();
   // Only an Anthropic provider may steer the CLI; an OpenAI-compatible row
   // would point it at a URL that does not speak /v1/messages. Otherwise the
   // CLI keeps whatever cc-switch configured, which is the point.
@@ -371,7 +360,7 @@ export async function* runClaude(
     if (options.config.baseUrl) env.ANTHROPIC_BASE_URL = String(options.config.baseUrl);
   }
 
-  const child = spawn(exe, args, {
+  const child = spawn(resolved.command, [...resolved.baseArgs, ...args], {
     env,
     shell: false,
     windowsHide: true,

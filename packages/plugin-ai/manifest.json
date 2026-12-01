@@ -1,15 +1,15 @@
 {
   "id": "ai",
   "name": "AI Assistant",
-  "version": "1.7.5",
+  "version": "2.0.0",
   "description": "An AI assistant that reads your setup and proposes changes for you to approve.",
   "author": {
-    "name": "Termix"
+    "name": "QingZhu",
+    "url": "https://github.com/QingZhu233/termix-ai-claude-bridge"
   },
   "license": "Apache-2.0",
-  "repository": "https://github.com/Termix-SSH/Plugin-AI",
-  "docs": "https://docs.termix.site/plugins/ai",
-  "video": "https://www.youtube.com/watch?v=YgdIrZuDUO4",
+  "repository": "https://github.com/QingZhu233/termix-ai-claude-bridge",
+  "docs": "https://github.com/QingZhu233/termix-ai-claude-bridge#readme",
   "category": "Productivity",
   "icon": "Sparkles",
   "features": [
@@ -27,8 +27,8 @@
     "The assistant in the panel bar beside any SSH terminal"
   ],
   "engine": {
-    "termix": ">=26.11.1-0",
-    "api": "^1.2"
+    "termix": ">=26.11.2-0",
+    "api": "^2.0.0"
   },
   "capabilities": [
     "hosts:read",
@@ -36,7 +36,6 @@
     "credentials:use",
     "ssh:connect",
     "db:own",
-    "kv:own",
     "secrets:own",
     "network:outbound",
     "notify:send",
@@ -46,8 +45,40 @@
     "users:read",
     "events:core",
     "process:spawn",
-    "operations:invoke"
+    "operations:invoke",
+    "network:sockets",
+    "files:own",
+    "kv:own"
   ],
+  "sandbox": {
+    "schedules": [
+      {
+        "id": "plan-expiry",
+        "every": 300000
+      },
+      {
+        "id": "exposure-notify",
+        "every": 60000
+      },
+      {
+        "id": "exposure-prune",
+        "every": 86400000
+      },
+      {
+        "id": "asset-tick",
+        "every": 60000
+      }
+    ],
+    "events": [
+      "user.deleted",
+      "host.created",
+      "host.updated",
+      "host.deleted"
+    ],
+    "registry": [
+      "ai.hostImportNormalizer"
+    ]
+  },
   "optionalDependencies": {
     "workspaces": "^1.0.0",
     "network-topology": "^1.0.0",
@@ -114,13 +145,19 @@
         "id": "ai",
         "titleKey": "nav.ai",
         "icon": "Sparkles",
-        "openFrom": ["rail", "palette"]
+        "openFrom": [
+          "rail",
+          "palette"
+        ]
       },
       {
         "id": "ai-agents",
         "titleKey": "agents.title",
         "icon": "Bot",
-        "openFrom": ["host-context-menu", "palette"]
+        "openFrom": [
+          "host-context-menu",
+          "palette"
+        ]
       }
     ],
     "actions": [
@@ -151,61 +188,81 @@
         "name": "use",
         "titleKey": "permissions.use.title",
         "descriptionKey": "permissions.use.description",
-        "defaultRoles": ["user"]
+        "defaultRoles": [
+          "user"
+        ]
       },
       {
         "name": "manage_providers",
         "titleKey": "permissions.manage_providers.title",
         "descriptionKey": "permissions.manage_providers.description",
-        "defaultRoles": ["user"]
+        "defaultRoles": [
+          "user"
+        ]
       },
       {
         "name": "apply_proposals",
         "titleKey": "permissions.apply_proposals.title",
         "descriptionKey": "permissions.apply_proposals.description",
-        "defaultRoles": ["user"]
+        "defaultRoles": [
+          "user"
+        ]
       },
       {
         "name": "services.use",
         "titleKey": "permissions.services.use.title",
         "descriptionKey": "permissions.services.use.description",
-        "defaultRoles": ["user"]
+        "defaultRoles": [
+          "user"
+        ]
       },
       {
         "name": "secrets.share",
         "titleKey": "permissions.secrets.share.title",
         "descriptionKey": "permissions.secrets.share.description",
-        "defaultRoles": ["user"]
+        "defaultRoles": [
+          "user"
+        ]
       },
       {
         "name": "agents",
         "titleKey": "agents.permissionTitle",
         "descriptionKey": "agents.permissionDescription",
-        "defaultRoles": ["admin"]
+        "defaultRoles": [
+          "admin"
+        ]
       },
       {
         "name": "ops.use",
         "titleKey": "permissions.ops.use.title",
         "descriptionKey": "permissions.ops.use.description",
-        "defaultRoles": ["admin"]
+        "defaultRoles": [
+          "admin"
+        ]
       },
       {
         "name": "usage.view_all",
         "titleKey": "permissions.usage.view_all.title",
         "descriptionKey": "permissions.usage.view_all.description",
-        "defaultRoles": ["admin"]
+        "defaultRoles": [
+          "admin"
+        ]
       },
       {
         "name": "assets.view",
         "titleKey": "permissions.assets.view.title",
         "descriptionKey": "permissions.assets.view.description",
-        "defaultRoles": ["admin"]
+        "defaultRoles": [
+          "admin"
+        ]
       },
       {
         "name": "assets.manage",
         "titleKey": "permissions.assets.manage.title",
         "descriptionKey": "permissions.assets.manage.description",
-        "defaultRoles": ["admin"]
+        "defaultRoles": [
+          "admin"
+        ]
       }
     ],
     "settings": {
@@ -375,26 +432,6 @@
           "default": false
         },
         {
-          "key": "engine",
-          "type": "select",
-          "labelKey": "settings.user.engine.label",
-          "descriptionKey": "settings.user.engine.description",
-          "requires": "enabled",
-          "default": "builtin",
-          "options": [
-            { "value": "builtin", "labelKey": "settings.user.engine.builtin" },
-            { "value": "claude", "labelKey": "settings.user.engine.claude" }
-          ]
-        },
-        {
-          "key": "claudeAutoApprove",
-          "type": "boolean",
-          "labelKey": "settings.user.claudeAutoApprove.label",
-          "descriptionKey": "settings.user.claudeAutoApprove.description",
-          "requires": "enabled",
-          "default": true
-        },
-        {
           "key": "providers",
           "type": "custom",
           "component": "providers",
@@ -457,6 +494,32 @@
           "labelKey": "settings.user.companionEdgeButton.label",
           "descriptionKey": "settings.user.companionEdgeButton.description",
           "default": true
+        },
+        {
+          "key": "engine",
+          "type": "select",
+          "labelKey": "settings.user.engine.label",
+          "descriptionKey": "settings.user.engine.description",
+          "requires": "enabled",
+          "default": "claude",
+          "options": [
+            {
+              "value": "builtin",
+              "labelKey": "settings.user.engine.builtin"
+            },
+            {
+              "value": "claude",
+              "labelKey": "settings.user.engine.claude"
+            }
+          ]
+        },
+        {
+          "key": "claudeAutoApprove",
+          "type": "boolean",
+          "labelKey": "settings.user.claudeAutoApprove.label",
+          "descriptionKey": "settings.user.claudeAutoApprove.description",
+          "requires": "enabled",
+          "default": true
         }
       ],
       "host": {
@@ -468,7 +531,7 @@
             "type": "boolean",
             "labelKey": "settings.host.enableAiAssistant.label",
             "descriptionKey": "settings.host.enableAiAssistant.description",
-            "default": true
+            "default": false
           },
           {
             "key": "showPanel",
@@ -489,9 +552,44 @@
       "shell.rightEdge"
     ],
     "operations": {
-      "invokes": ["*"]
+      "invokes": [
+        "*"
+      ]
     }
   },
   "locales": "locales",
-  "platforms": ["linux", "win32", "darwin"]
+  "platforms": [
+    "linux",
+    "win32",
+    "darwin"
+  ],
+  "env": [
+    {
+      "name": "CLAUDE_CODE_EXE",
+      "description": "Path to the Claude Code CLI when it is not on PATH.",
+      "required": false
+    },
+    {
+      "name": "TERMIX_MCP_ENTRY",
+      "description": "Path to the termix-mcp entry script the engine spawns.",
+      "required": false
+    },
+    {
+      "name": "ANTHROPIC_BASE_URL",
+      "description": "Optional base URL passed to the CLI when the provider is Anthropic.",
+      "required": false
+    },
+    {
+      "name": "ANTHROPIC_API_KEY",
+      "description": "Optional API key passed to the CLI when the provider is Anthropic.",
+      "required": false,
+      "secret": true
+    },
+    {
+      "name": "ANTHROPIC_AUTH_TOKEN",
+      "description": "Optional auth token passed to the CLI when the provider is Anthropic.",
+      "required": false,
+      "secret": true
+    }
+  ]
 }

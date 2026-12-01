@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import path from "node:path";
 import type { Request, Response, Router } from "express";
 import type { PluginContext } from "@termix-ssh/plugin-sdk/backend";
 import { buildAssistantSystemPrompt, type PageContext } from "../context.js";
@@ -712,7 +713,10 @@ export function registerOpsRoutes(
       }
 
       const history = await repository.listMessages(conversation.id);
-      const stored = persistImages(images);
+      const stored = persistImages(
+        images,
+        path.join(await ctx.files.dataDir(), "images"),
+      );
       await repository.appendMessage({
         conversationId: conversation.id,
         role: "user",
@@ -747,6 +751,8 @@ export function registerOpsRoutes(
         cli:
           token && existsSync(cliPath)
             ? {
+                tempRoot: async () =>
+                  path.join(await ctx.files.dataDir(), "cli-runs"),
                 run: ctx.process.run,
                 cliPath,
                 url: CORE_URL,

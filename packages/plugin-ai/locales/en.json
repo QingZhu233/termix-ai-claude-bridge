@@ -131,16 +131,6 @@
       "autoOpsPreferences": {
         "label": "Auto-ops preferences"
       },
-      "engine": {
-        "label": "Agent engine",
-        "description": "Which loop answers a turn: the built-in one, or the local Claude Code CLI (it uses whatever cc-switch configured).",
-        "builtin": "Built-in",
-        "claude": "Claude Code CLI"
-      },
-      "claudeAutoApprove": {
-        "label": "Auto mode",
-        "description": "In auto mode commands run straight away. The few that can destroy a machine (rm -rf /, mkfs, dd, shutdown, flushing firewall rules) still wait for your approval. Turn this off to approve everything."
-      },
       "companionAutoOpen": {
         "label": "Open the assistant panel with a terminal",
         "description": "Show the assistant panel when a terminal opens on a host that has it."
@@ -159,6 +149,16 @@
       "companionEdgeButton": {
         "label": "Assistant panel edge button",
         "description": "Show a small button on the terminal edge to open the panel."
+      },
+      "engine": {
+        "label": "Agent engine",
+        "description": "Which loop answers a turn: the built-in one, or the local Claude Code CLI (it uses whatever cc-switch configured).",
+        "builtin": "Built-in",
+        "claude": "Claude Code CLI"
+      },
+      "claudeAutoApprove": {
+        "label": "Auto mode",
+        "description": "In auto mode commands run straight away. The few that can destroy a machine (rm -rf /, mkfs, dd, shutdown, flushing firewall rules) still wait for your approval. Turn this off to approve everything."
       }
     }
   },

@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS `p_ai_exposure_changes` (
   `payload` longtext NOT NULL
 );
 CREATE INDEX `idx_ai_exposure_notices` ON `p_ai_exposure_changes` (`notice_status`, `owner_id`);
-CREATE TABLE IF NOT EXISTS `ai_providers` (
+CREATE TABLE IF NOT EXISTS `p_ai_providers` (
   `id` int AUTO_INCREMENT PRIMARY KEY,
   `sync_id` varchar(255) UNIQUE,
   `user_id` varchar(255) NOT NULL,
@@ -44,8 +44,8 @@ CREATE TABLE IF NOT EXISTS `ai_providers` (
   `updated_at` text NOT NULL DEFAULT (CURRENT_TIMESTAMP),
   FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
 );
-RENAME TABLE `ai_providers` TO `p_ai_providers`;
-CREATE TABLE IF NOT EXISTS `ai_conversations` (
+RENAME TABLE `p_ai_providers` TO `p_ai_providers`;
+CREATE TABLE IF NOT EXISTS `p_ai_conversations` (
   `id` int AUTO_INCREMENT PRIMARY KEY,
   `user_id` varchar(255) NOT NULL,
   `title` longtext,
@@ -57,8 +57,8 @@ CREATE TABLE IF NOT EXISTS `ai_conversations` (
   `updated_at` varchar(255) NOT NULL DEFAULT (CURRENT_TIMESTAMP),
   FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
 );
-RENAME TABLE `ai_conversations` TO `p_ai_conversations`;
-CREATE TABLE IF NOT EXISTS `ai_messages` (
+RENAME TABLE `p_ai_conversations` TO `p_ai_conversations`;
+CREATE TABLE IF NOT EXISTS `p_ai_messages` (
   `id` int AUTO_INCREMENT PRIMARY KEY,
   `conversation_id` int NOT NULL,
   `role` longtext NOT NULL,
@@ -67,8 +67,8 @@ CREATE TABLE IF NOT EXISTS `ai_messages` (
   `reasoning` longtext,
   `created_at` varchar(255) NOT NULL DEFAULT (CURRENT_TIMESTAMP)
 );
-RENAME TABLE `ai_messages` TO `p_ai_messages`;
-CREATE TABLE IF NOT EXISTS `ai_proposals` (
+RENAME TABLE `p_ai_messages` TO `p_ai_messages`;
+CREATE TABLE IF NOT EXISTS `p_ai_proposals` (
   `id` int AUTO_INCREMENT PRIMARY KEY,
   `conversation_id` int NOT NULL,
   `user_id` varchar(255) NOT NULL,
@@ -81,7 +81,7 @@ CREATE TABLE IF NOT EXISTS `ai_proposals` (
   `created_at` text NOT NULL DEFAULT (CURRENT_TIMESTAMP),
   FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
 );
-RENAME TABLE `ai_proposals` TO `p_ai_proposals`;
+RENAME TABLE `p_ai_proposals` TO `p_ai_proposals`;
 CREATE TABLE IF NOT EXISTS `p_ai_agent_sessions` (
   `id` int AUTO_INCREMENT PRIMARY KEY,
   `session_id` varchar(36) NOT NULL UNIQUE,

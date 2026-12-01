@@ -44,7 +44,7 @@ import type {
 } from "./providers/types.js";
 import { isAiProviderType } from "./providers/types.js";
 import type { AiRepository } from "./repository.js";
-import { serviceAvailable } from "./services.js";
+import { availableServices } from "./services.js";
 import { openEventStream } from "./sse.js";
 import { availableTools } from "./tools/catalog.js";
 import { applyProposal } from "./tools/executor.js";
@@ -307,6 +307,7 @@ export function registerAiRoutes(
         }) ?? null;
       if (!found) return res.json({ conversationId: null, messages: [] });
       const rows = await repository.listMessages(found.id);
+      const imageDir = join(await ctx.files.dataDir(), "images");
       res.json({
         conversationId: found.id,
         messages: rows
@@ -316,7 +317,7 @@ export function registerAiRoutes(
             return {
               role: row.role,
               content: text,
-              images: readImageDataUrls(names),
+              images: readImageDataUrls(names, imageDir),
             };
           }),
       });
@@ -957,8 +958,10 @@ export function registerAiRoutes(
       try {
         // The Claude engine's models come from cc-switch, not from a provider.
         if (normalizeEngine(await ctx.settings.get("engine")) === "claude") {
+          // A plugin process cannot read ~/.claude/settings.json, so this is
+          // often empty; an empty list means "let the CLI choose".
           const live = readClaudeConfig();
-          if (live) return res.json({ models: live.models.map((m) => m.label) });
+          return res.json({ models: live ? live.models.map((m) => m.label) : [] });
         }
 
         const provider = await repository.findProviderWithSecret(id, userId);
@@ -1142,11 +1145,16 @@ export function registerAiRoutes(
           repository.listProposals(userId, id),
         ]);
 
+        const imageDir = join(await ctx.files.dataDir(), "images");
         res.json({
           conversation,
           messages: messages.map((row) => {
             const { text, names } = splitImages(row.content);
-            return { ...row, content: text, images: readImageDataUrls(names) };
+            return {
+              ...row,
+              content: text,
+              images: readImageDataUrls(names, imageDir),
+            };
           }),
           proposals,
         });
@@ -1314,7 +1322,10 @@ export function registerAiRoutes(
 
         const history = await repository.listMessages(conversation.id);
         // The files are kept, the names ride along hidden in the stored text.
-        const stored = persistImages(images);
+        const stored = persistImages(
+          images,
+          join(await ctx.files.dataDir(), "images"),
+        );
         await repository.appendMessage({
           conversationId: conversation.id,
           role: "user",
@@ -1332,9 +1343,13 @@ export function registerAiRoutes(
           config,
           chosenModel,
         );
-        const tools = availableTools(
-          (service) => serviceAvailable(ctx.services, service),
-          { allowReadOnlyCommands: access.allowReadOnlyCommands },
+        const running = await availableServices(ctx.services);
+        const tools = availableTools((service) => running.has(service), {
+          allowReadOnlyCommands: access.allowReadOnlyCommands,
+        });
+
+        ctx.log.info(
+          `chat run: engine=${engine} model=${chosenModel} host=${hostId}`,
         );
 
         const { send, signal, stopHeartbeat } = openEventStream(res);
@@ -1448,7 +1463,10 @@ export function registerAiRoutes(
         send({ type: "done" });
         res.end();
       } catch (err) {
-        logError("AI chat stream failed", err);
+        logError(
+        "AI chat stream failed: " + (err instanceof Error ? (err.stack ?? err.message) : String(err)),
+        err,
+      );
         if (res.writableEnded || res.destroyed) return;
         if (res.headersSent) {
           res.write(
