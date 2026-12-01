@@ -22,6 +22,7 @@ import {
   type AiProvider,
 } from "../ai-api";
 import { AiMessage } from "../AiMessage";
+import { aiApp } from "../app-ref";
 import { AiToolCall } from "../AiToolCall";
 import { getErrorMessage } from "../errors";
 import { toast } from "sonner";
@@ -168,7 +169,12 @@ export function TerminalAiPanel({
   const removeThread = useCallback(async () => {
     const id = activeThreadId;
     if (!id) return;
-    if (!window.confirm("删除这个对话？此操作不可撤销。")) return;
+    // Electron no longer shows a native confirm from the renderer, so the
+    // app's own dialog answers this: it returns a promise of true/false.
+    const confirmed = await aiApp()
+      .confirm({ title: "删除这个对话？此操作不可撤销。" })
+      .catch(() => false);
+    if (!confirmed) return;
     try {
       await deleteAiConversation(id);
     } catch {

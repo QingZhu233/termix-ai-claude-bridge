@@ -1,3 +1,9 @@
+## 2.0.1
+
+### Fixed
+
+- Deleting a thread asked through the renderer's native confirm, which the desktop app no longer shows; it now uses the app's own dialog, so the button works again
+
 ## 2.0.0
 
 ### Changed
