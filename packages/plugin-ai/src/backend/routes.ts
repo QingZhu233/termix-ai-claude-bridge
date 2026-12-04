@@ -1574,18 +1574,35 @@ export function registerAiRoutes(
   const autoTurnStamps = new Map<number, number[]>();
   const turnsInFlight = new Set<number>();
 
-  async function continueAfterJob(job: {
-    jobId: string;
-    hostId: number;
-    conversationId: number;
-    userId: string;
-    state: string;
-    exit: number | null;
-  }): Promise<void> {
+  async function continueAfterJob(
+    job: {
+      jobId: string;
+      hostId: number;
+      conversationId: number;
+      userId: string;
+      state: string;
+      exit: number | null;
+    },
+    attempt = 0,
+  ): Promise<void> {
     const conversationId = job.conversationId;
-    // A panel is on the thread: it takes this one, and its stream keeps the
-    // approvals working.
-    if (turnsInFlight.has(conversationId)) return;
+    // A turn is already running on this thread. Wait for it rather than
+    // dropping the result: the whole point of this is that nobody has to
+    // babysit the job.
+    if (turnsInFlight.has(conversationId)) {
+      if (attempt < 40) {
+        const timer = setTimeout(
+          () => void continueAfterJob(job, attempt + 1),
+          15_000,
+        );
+        timer.unref?.();
+      } else {
+        ctx.log.info(
+          `background continue gave up on ${job.jobId}: the thread stayed busy`,
+        );
+      }
+      return;
+    }
 
     const hourAgo = Date.now() - 60 * 60 * 1000;
     const recent = (autoTurnStamps.get(conversationId) ?? []).filter(

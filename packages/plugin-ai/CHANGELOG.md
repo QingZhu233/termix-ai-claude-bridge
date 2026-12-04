@@ -1,3 +1,10 @@
+## 2.1.1
+
+### Fixed
+
+- A new thread could open with the previous thread's finished job as its first message: the panel still held that job's card and started a turn for it. The panel no longer continues anything at all — the server owns that — and a new thread starts with no cards.
+- A job that finishes while a turn is running is now retried until the thread is free, instead of quietly never continuing.
+
 ## 2.1.0
 
 ### Added

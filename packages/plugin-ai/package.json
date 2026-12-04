@@ -1,7 +1,7 @@
 {
   "name": "@qingzhu233/termix-ai-plugin",
   "private": true,
-  "version": "2.1.0",
+  "version": "2.1.1",
   "type": "module",
   "scripts": {
     "build": "node scripts/embed-mcp.mjs && termix-plugin build && node scripts/bundle-cli.mjs",

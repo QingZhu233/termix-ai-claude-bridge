@@ -10,7 +10,6 @@ import { Bot, GripVertical, Loader2, Paperclip, Send, Square, X } from "lucide-r
 import { Button } from "@termix-ssh/plugin-sdk/ui";
 import {
   AI_PROVIDERS_CHANGED_EVENT,
-  announceBackgroundJob,
   compactClaudeThread,
   decideApproval,
   deleteAiConversation,
@@ -158,6 +157,11 @@ export function TerminalAiPanel({
     conversationIdRef.current = null;
     setFreshThread(true);
     setHistory([]);
+    // A job card belongs to the thread that started it; a new thread must not
+    // inherit the old one's, or its first message becomes someone else's
+    // background job.
+    setJobs([]);
+    autoTurnsRef.current = 0;
   }, []);
 
   /** Deletes the open thread, then leaves the panel on a clean one. */
@@ -464,32 +468,8 @@ export function TerminalAiPanel({
     };
   }, [threadForJobs]);
 
-  // A finished job earns one continuation turn: the model reads the output and
-  // decides what is next. Capped, and skipped while a turn is already running.
-  useEffect(() => {
-    if (!providerId || state.streaming) return;
-    const pending = jobs.find(
-      (job) => job.state !== "running" && !job.announcedAt,
-    );
-    if (!pending) return;
-    if (autoTurnsRef.current >= 8) return;
-    autoTurnsRef.current += 1;
-    void announceBackgroundJob(pending.jobId);
-    setJobs((current) =>
-      current.map((job) =>
-        job.jobId === pending.jobId
-          ? { ...job, announcedAt: Date.now() }
-          : job,
-      ),
-    );
-    const outcome =
-      pending.state === "finished"
-        ? `exit ${String(pending.exit)}`
-        : "状态丢失";
-    setFollowUp(
-      `【后台任务 ${pending.jobId} 已结束 · ${outcome}】\n请用 termix_job_output 读取最后几行，核对结果，然后继续下一步；需要改动就提交新的提案。`,
-    );
-  }, [jobs, providerId, state.streaming]);
+  // No continuation logic lives here: the server watches the job and runs the
+  // next turn itself. The panel only draws the cards.
 
   const hasDraft = input.trim().length > 0 || images.length > 0;
 
