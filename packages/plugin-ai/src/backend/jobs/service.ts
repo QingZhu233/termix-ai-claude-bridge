@@ -53,6 +53,8 @@ export interface JobService {
 export function createJobService(options: {
   ctx: PluginContext;
   deps: ToolDeps;
+  /** Called once, when a job stops running. */
+  onFinished?: (job: JobRecord) => void;
 }): JobService {
   const { ctx, deps } = options;
   const jobs = new Map<string, JobRecord>();
@@ -152,6 +154,7 @@ export function createJobService(options: {
         for (;;) {
           const record = queue.shift();
           if (!record) return;
+          const wasRunning = record.state === "running";
           try {
             // No request is behind this poll, so the job's owner is the actor:
             // core's SSH goes through that user's RBAC and keys.
@@ -165,6 +168,13 @@ export function createJobService(options: {
             record.exit = status.exit;
             record.logBytes = status.logBytes;
             record.updatedAt = now;
+            if (wasRunning && record.state !== "running") {
+              try {
+                options.onFinished?.(record);
+              } catch {
+                // A listener that throws must not stop the watcher.
+              }
+            }
           } catch (error) {
             // Connection trouble: leave it running and try again next tick.
             ctx.log.warn(

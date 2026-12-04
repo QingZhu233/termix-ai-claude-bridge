@@ -1,3 +1,16 @@
+## 2.1.0
+
+### Added
+
+- A finished background job now continues the conversation with no panel open. The server runs that turn itself, as the job's owner, read-only: it can read logs and file proposals, and a change still waits for your approval. At most 8 such turns per thread per hour.
+- A turn nobody is watching logs its failures instead of losing them.
+
+### Fixed
+
+- The CLI now runs in a writable folder inside the plugin's data directory. Running it in the install folder made Claude Code silently drop every transcript, so `--resume` failed on every turn and each message replayed the whole history.
+- A session the CLI no longer knows falls back to replaying our own transcript instead of failing the turn with "No conversation found".
+- A failed turn now carries the CLI's own stderr, instead of only "Claude reported an error".
+
 ## 2.0.3
 
 ### Fixed

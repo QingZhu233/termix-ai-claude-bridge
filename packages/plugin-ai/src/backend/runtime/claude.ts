@@ -9,7 +9,7 @@ import type { ChatMessage } from "../providers/types.js";
 import type { SessionStore } from "./index.js";
 import { resolveClaudeChoice } from "./claude-config.js";
 import { childEnv, resolveClaudeCommand } from "./claude-resolve.js";
-import { mcpEntryPath } from "./mcp-files.js";
+import { claudeWorkDir, mcpEntryPath } from "./mcp-files.js";
 
 /**
  * The Claude runtime: hand the turn to the local `claude` CLI instead of
@@ -170,7 +170,9 @@ export async function compactClaudeSession(options: {
 
   const env = childEnv();
   const launch = launchSpec(resolved, runDir);
+  const workDir = claudeWorkDir();
   const child = spawn(launch.command, [...launch.baseArgs, ...args], {
+    ...(workDir ? { cwd: workDir } : {}),
     env,
     shell: false,
     windowsHide: true,
@@ -253,6 +255,38 @@ function launchSpec(
     return { command: "cmd.exe", baseArgs: ["/d", "/s", "/c", launcher] };
   } catch {
     return resolved;
+  }
+}
+
+
+/**
+ * Whether the CLI still has the transcript for a session.
+ *
+ * `--resume` with a session the CLI no longer knows fails the whole turn with
+ * "No conversation found", so the run is better off replaying the transcript
+ * we keep ourselves. The plugin process may not read outside its own folder,
+ * so the check runs in a child process.
+ */
+function sessionFileExists(sessionId: string): boolean {
+  if (!sessionId) return false;
+  const work = claudeWorkDir();
+  const home = process.env.USERPROFILE || process.env.HOME || "";
+  if (!work || !home) return false;
+  // Claude names the project folder after the working directory, with every
+  // character outside [A-Za-z0-9] folded to a dash.
+  const slug = work.replace(/[^A-Za-z0-9]/g, "-");
+  const file = join(home, ".claude", "projects", slug, `${sessionId}.jsonl`);
+  try {
+    const probe = spawnSync(
+      process.platform === "win32" ? "cmd.exe" : "/bin/sh",
+      process.platform === "win32"
+        ? ["/c", `if exist "${file}" (exit 0) else (exit 1)`]
+        : ["-c", `test -e "${file}"`],
+      { timeout: 5000, env: childEnv() },
+    );
+    return probe.status === 0;
+  } catch {
+    return true;
   }
 }
 
@@ -411,8 +445,9 @@ export async function* runClaude(
     "--verbose",
     "--include-partial-messages",
     ...permissionArgs,
-    // A resumed session already carries the system prompt and the history.
-    ...(resumeId
+    // A resumed session already carries the system prompt and the history,
+    // but only if the CLI still has its transcript.
+    ...(resumeId && sessionFileExists(resumeId)
       ? ["--resume", resumeId]
       : systemPromptFile
         ? ["--append-system-prompt-file", systemPromptFile]
@@ -443,7 +478,9 @@ export async function* runClaude(
   }
 
   const launch = launchSpec(resolved, runDir);
+  const workDir = claudeWorkDir();
   const child = spawn(launch.command, [...launch.baseArgs, ...args], {
+    ...(workDir ? { cwd: workDir } : {}),
     env,
     shell: false,
     windowsHide: true,
@@ -471,6 +508,14 @@ export async function* runClaude(
         ? question
         : buildPrompt(options),
   );
+
+  // The CLI explains itself on stderr; without this a failed turn only says
+  // "Claude reported an error".
+  let stderrText = "";
+  child.stderr.on("data", (chunk: Buffer) => {
+    stderrText += chunk.toString("utf8");
+    if (stderrText.length > 4000) stderrText = stderrText.slice(-4000);
+  });
 
   let buffer = "";
   let assistantText = "";
@@ -591,14 +636,20 @@ export async function* runClaude(
 
   if (options.signal?.aborted) return;
 
+  const detail = stderrText.trim();
   if (failure) {
-    yield { type: "error", message: failure };
+    yield {
+      type: "error",
+      message: detail ? `${failure}\n${detail}` : failure,
+    };
     return;
   }
   if (exitCode !== 0 && !assistantText) {
     yield {
       type: "error",
-      message: `Claude exited with code ${exitCode}. Check that cc-switch points it at a working endpoint.`,
+      message: `Claude exited with code ${exitCode}. Check that cc-switch points it at a working endpoint.${
+        detail ? `\n${detail}` : ""
+      }`,
     };
     return;
   }

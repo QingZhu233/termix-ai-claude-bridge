@@ -7,6 +7,7 @@ import type { PluginContext } from "@termix-ssh/plugin-sdk/backend";
 import { createApprovalHub } from "./approvals.js";
 import { registerJobRoutes } from "./jobs-route.js";
 import { createJobService } from "./jobs/service.js";
+import { CORE_URL } from "./ops/cli.js";
 import { buildSystemPrompt } from "./context.js";
 import { normalizeEngine, runAssistant } from "./runtime/index.js";
 import { readClaudeConfig } from "./runtime/claude-config.js";
@@ -53,6 +54,21 @@ import type { ToolDeps } from "./tools/types.js";
 
 /** Model turns a terminal panel run may take. */
 const TERMINAL_MAX_TURNS = 8;
+/** A headless turn is a summary, not a work session. */
+const HEADLESS_MAX_TURNS = 6;
+/** One job ending per hour is plenty; this stops a runaway chain. */
+const MAX_AUTO_TURNS_PER_HOUR = 8;
+const HEADLESS_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** An error with the HTTP status the route should answer with. */
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 /** The largest context window a provider may be set to, in tokens. */
 const MAX_CONTEXT_WINDOW = 10_000_000;
@@ -198,7 +214,11 @@ export function registerAiRoutes(
 
   // Jobs are watched here, not in the browser: the bridge registers each one,
   // and this service keeps polling it whether a panel is open or not.
-  const jobService = createJobService({ ctx, deps: toolDeps });
+  const jobService = createJobService({
+    ctx,
+    deps: toolDeps,
+    onFinished: (job) => void continueAfterJob(job),
+  });
   registerJobRoutes(router, {
     requireUse: ctx.rbac.require("use") as never,
     gate,
@@ -1313,6 +1333,316 @@ export function registerAiRoutes(
    *       400:
    *         description: Invalid request body.
    */
+  /**
+   * One assistant turn, shared by the panel and the background watcher.
+   *
+   * `send` receives every frame a panel would have seen. A headless turn
+   * passes a sink that writes them nowhere: what matters there is that the
+   * messages, proposals and usage land in the database.
+   */
+  async function runConversationTurn(input: {
+    userId: string;
+    providerId: number;
+    model?: string;
+    message: string;
+    images?: unknown;
+    hostId?: unknown;
+    activeTab?: unknown;
+    mode?: unknown;
+    newThread?: boolean;
+    conversationId?: number | null;
+    access: { allowReadOnlyCommands: boolean };
+    baseUrl: string;
+    send: (event: Record<string, unknown>) => void;
+    signal?: AbortSignal;
+    headless?: boolean;
+    onConversation?: (conversationId: number) => void;
+  }): Promise<{ conversationId: number }> {
+    const {
+      userId,
+      providerId,
+      model,
+      message,
+      images,
+      hostId,
+      activeTab,
+      newThread,
+      access,
+      baseUrl,
+      send,
+      signal,
+      headless,
+    } = input;
+
+    // A turn nobody is watching runs read-only and asks no questions: without
+    // the approval tool an unapproved action is simply refused, which keeps a
+    // background turn from blocking on a card no one can answer.
+    const turnMode = headless
+      ? // acceptEdits keeps the CLI from waiting on a permission decision
+        // nobody can answer; the tool list is what makes this read-only.
+        "guard"
+      : input.mode === "manual" || input.mode === "guard" || input.mode === "auto"
+        ? input.mode
+        : "auto";
+
+    const engine = normalizeEngine(await ctx.settings.get("engine"));
+
+    const provider = await repository.findProviderWithSecret(providerId, userId);
+    if (!provider) throw new HttpError(404, "Provider not found");
+
+    const chosenModel =
+      (typeof model === "string" && model.trim()) ||
+      provider.defaultModel ||
+      (engine === "claude" ? "claude" : "");
+    if (!chosenModel) throw new HttpError(400, "No model selected");
+
+    let conversation = input.conversationId
+      ? await repository.findConversation(Number(input.conversationId), userId)
+      : null;
+    // An assistant conversation can run commands; it never continues here.
+    if (conversation?.mode === "ops") conversation = null;
+    // A terminal panel belongs to one host: come back to that host and the
+    // same thread continues, while another host keeps its own.
+    if (!conversation && hostId && !newThread) {
+      const recent = await repository.listConversations(userId, 50, "chat");
+      conversation =
+        recent.find((row) => {
+          try {
+            const bound = JSON.parse(row.targets ?? "[]");
+            return (
+              Array.isArray(bound) &&
+              bound.length === 1 &&
+              String(bound[0]) === String(hostId)
+            );
+          } catch {
+            return false;
+          }
+        }) ?? null;
+    }
+    if (!conversation) {
+      conversation = await repository.createConversation({
+        userId,
+        title: message.trim().slice(0, 60),
+        providerId,
+        model: chosenModel,
+        targets: hostId ? [Number(hostId)] : undefined,
+      });
+    }
+
+    input.onConversation?.(conversation.id);
+
+    const history = await repository.listMessages(conversation.id);
+    // The files are kept, the names ride along hidden in the stored text.
+    const stored = persistImages(
+      images,
+      join(await ctx.files.dataDir(), "images"),
+    );
+    await repository.appendMessage({
+      conversationId: conversation.id,
+      role: "user",
+      content: storeContent(message.trim(), stored),
+    });
+
+    const hosts = await ctx.hosts.list();
+    const config = await providerConfig(provider);
+    const plan = await contextPlanFor(
+      modelInfo,
+      provider,
+      config,
+      chosenModel,
+    );
+    const running = await availableServices(ctx.services);
+    const tools = availableTools((service) => running.has(service), {
+      allowReadOnlyCommands: access.allowReadOnlyCommands,
+    });
+
+    ctx.log.info(
+      `chat run: engine=${engine} model=${chosenModel} host=${hostId}${headless ? " headless" : ""}`,
+    );
+
+    // One token carries this run's permission requests; the panel answers
+    // them, and the CLI is told where to ask.
+    const approvalSession = randomUUID();
+    approvals.attach(approvalSession, (event) => send(event), {
+      conversationId: conversation.id,
+      userId,
+    });
+
+    const chatHistory = toChatHistory(history);
+    // Images ride in the prompt as paths: the CLI reads them locally.
+    chatHistory.push({
+      role: "user",
+      content: withImages(message.trim(), stored),
+    });
+
+    try {
+      for await (const event of runAssistant({
+        engine,
+        mode: turnMode,
+        approval: headless
+          ? undefined
+          : {
+              url: baseUrl,
+              session: approvalSession,
+              // Auto mode: read-only commands run without a card.
+              auto: (await ctx.settings.get("claudeAutoApprove")) !== false,
+            },
+        // Survives a restart: the session id is what makes a host's thread
+        // remember, not the replayed transcript.
+        sessionStore: {
+          get: (key) => ctx.kv.get(key),
+          set: (key, value) => ctx.kv.set(key, value),
+        },
+        config,
+        model: chosenModel,
+        system: buildSystemPrompt({
+          hostCount: hosts.length,
+          activeTab: typeof activeTab === "string" ? activeTab : null,
+          allowReadOnlyCommands: access.allowReadOnlyCommands,
+        }),
+        history: chatHistory,
+        context: {
+          userId,
+          conversationId: conversation.id,
+          allowReadOnlyCommands: access.allowReadOnlyCommands,
+          deps: toolDeps,
+        },
+        tools,
+        signal,
+        // The terminal panel keeps its short leash, and no compaction.
+        maxTurns: headless ? HEADLESS_MAX_TURNS : TERMINAL_MAX_TURNS,
+        contextWindow: plan.contextWindow,
+        compact: false,
+        source: "terminal",
+        onUsage: (usage) =>
+          repository.recordUsage({
+            userId,
+            providerId: provider.id,
+            model: chosenModel,
+            conversationId: conversation.id,
+            ...usage,
+          }),
+      })) {
+        if (event.type === "message") {
+          // Every step is kept, tool results included, so the next message
+          // replays the run verbatim. Gemini rejects a turn whose
+          // functionCall parts lost their thoughtSignature.
+          await repository.appendMessage({
+            conversationId: conversation.id,
+            ...toStoredMessage(event.message),
+          });
+          continue;
+        }
+
+        if (event.type === "proposal") {
+          const proposal = await repository.createProposal({
+            conversationId: conversation.id,
+            userId,
+            kind: event.draft.kind,
+            summary: event.draft.summary,
+            payload: JSON.stringify(event.draft.payload),
+          });
+
+          await audit({
+            action: "ai_proposal_created",
+            resourceType: "ai_proposal",
+            resourceId: String(proposal.id),
+            resourceName: event.draft.kind,
+            success: true,
+          });
+
+          send({ type: "proposal", proposal });
+          continue;
+        }
+
+        send(event);
+      }
+    } finally {
+      approvals.detach(approvalSession);
+    }
+    await repository.touchConversation(conversation.id);
+    return { conversationId: conversation.id };
+  }
+
+  /**
+   * Job endings, resumed without a panel.
+   *
+   * A finished job is worth one more turn: the model reads the log and says
+   * what happened. It runs read-only, at most a few times an hour, and never
+   * on top of a turn a panel is already running.
+   */
+  const autoTurnStamps = new Map<number, number[]>();
+  const turnsInFlight = new Set<number>();
+
+  async function continueAfterJob(job: {
+    jobId: string;
+    hostId: number;
+    conversationId: number;
+    userId: string;
+    state: string;
+    exit: number | null;
+  }): Promise<void> {
+    const conversationId = job.conversationId;
+    // A panel is on the thread: it takes this one, and its stream keeps the
+    // approvals working.
+    if (turnsInFlight.has(conversationId)) return;
+
+    const hourAgo = Date.now() - 60 * 60 * 1000;
+    const recent = (autoTurnStamps.get(conversationId) ?? []).filter(
+      (stamp) => stamp > hourAgo,
+    );
+    if (recent.length >= MAX_AUTO_TURNS_PER_HOUR) {
+      ctx.log.info(
+        `background continue skipped for ${conversationId}: ${recent.length} turns this hour`,
+      );
+      return;
+    }
+
+    const conversation = await repository
+      .findConversation(conversationId, job.userId)
+      .catch(() => null);
+    if (!conversation) return;
+
+    jobService.announce(job.jobId);
+    recent.push(Date.now());
+    autoTurnStamps.set(conversationId, recent);
+    turnsInFlight.add(conversationId);
+
+    const outcome =
+      job.state === "finished" ? `exit ${String(job.exit)}` : "状态丢失";
+    try {
+      // Background work has no request behind it; the job's owner is the
+      // actor, so secrets, files and the provider lookup all resolve.
+      await ctx.asUser(job.userId, () =>
+        runConversationTurn({
+          userId: job.userId,
+          providerId: conversation.providerId,
+          model: conversation.model ?? undefined,
+          hostId: job.hostId,
+          mode: "manual",
+          conversationId,
+          access: { allowReadOnlyCommands: true },
+          baseUrl: CORE_URL,
+          headless: true,
+          signal: AbortSignal.timeout(HEADLESS_TIMEOUT_MS),
+          // Nobody is watching this one, so a failure has to reach the log.
+          send: (event) => {
+            if (event.type === "error") {
+              ctx.log.warn(
+                `headless turn failed: ${String((event as { message?: unknown }).message ?? "unknown")}`,
+              );
+            }
+          },
+          message: `【后台任务 ${job.jobId} 已结束 · ${outcome}】\n请用 termix_job_output 读取最后几行，核对结果并用一两句话说明；如果要改动服务器，提交提案等我批准。`,
+        }),
+        );
+    } catch (error) {
+      logError(`Background continue failed for ${conversationId}`, error);
+    } finally {
+      turnsInFlight.delete(conversationId);
+    }
+  }
+
   router.post(
     "/chat/stream",
     ctx.rbac.require("use") as never,
@@ -1340,218 +1670,62 @@ export function registerAiRoutes(
         return res.status(400).json({ error: "providerId is required" });
       }
 
+      const access = (
+        req as Request & { aiAccess?: { allowReadOnlyCommands: boolean } }
+      ).aiAccess ?? { allowReadOnlyCommands: false };
+
+      const abort = new AbortController();
+      res.on("close", () => abort.abort());
+      const holder: { stream: ReturnType<typeof openEventStream> | null } = {
+        stream: null,
+      };
+      let conversationSeen: number | null = null;
+
       try {
-        // Which loop answers this turn. The Claude engine carries its own
-        // model through cc-switch, so a Termix model is not required for it.
-        const engine = normalizeEngine(await ctx.settings.get("engine"));
-
-        const provider = await repository.findProviderWithSecret(
-          resolvedProviderId,
+        await runConversationTurn({
           userId,
-        );
-        if (!provider) {
-          return res.status(404).json({ error: "Provider not found" });
-        }
-
-        const chosenModel =
-          (typeof model === "string" && model.trim()) ||
-          provider.defaultModel ||
-          (engine === "claude" ? "claude" : "");
-        if (!chosenModel) {
-          return res.status(400).json({ error: "No model selected" });
-        }
-
-        // Resolve or create the conversation before the stream opens, so a
-        // failure here is still a normal JSON error the client can render.
-        let conversation = conversationId
-          ? await repository.findConversation(Number(conversationId), userId)
-          : null;
-        // An assistant conversation can run commands; it never continues here.
-        if (conversation?.mode === "ops") conversation = null;
-        // A terminal panel belongs to one host: come back to that host and the
-        // same thread continues, while another host keeps its own.
-        if (!conversation && hostId && !newThread) {
-          const recent = await repository.listConversations(userId, 50, "chat");
-          conversation =
-            recent.find((row) => {
-              try {
-                const bound = JSON.parse(row.targets ?? "[]");
-                return (
-                  Array.isArray(bound) &&
-                  bound.length === 1 &&
-                  String(bound[0]) === String(hostId)
-                );
-              } catch {
-                return false;
-              }
-            }) ?? null;
-        }
-        if (!conversation) {
-          conversation = await repository.createConversation({
-            userId,
-            title: message.trim().slice(0, 60),
-            providerId: resolvedProviderId,
-            model: chosenModel,
-            targets: hostId ? [Number(hostId)] : undefined,
-          });
-        }
-
-        const history = await repository.listMessages(conversation.id);
-        // The files are kept, the names ride along hidden in the stored text.
-        const stored = persistImages(
+          providerId: resolvedProviderId,
+          model: typeof model === "string" ? model : undefined,
+          message,
           images,
-          join(await ctx.files.dataDir(), "images"),
-        );
-        await repository.appendMessage({
-          conversationId: conversation.id,
-          role: "user",
-          content: storeContent(message.trim(), stored),
+          hostId,
+          activeTab,
+          mode,
+          newThread: Boolean(newThread),
+          conversationId: conversationId ? Number(conversationId) : null,
+          access,
+          baseUrl: `${req.protocol}://${req.get("host")}/plugin-api/ai`,
+          signal: abort.signal,
+          send: (event) => holder.stream?.send(event),
+          onConversation: (id) => {
+            conversationSeen = id;
+            turnsInFlight.add(id);
+            holder.stream = openEventStream(res);
+            holder.stream.send({ type: "conversation", conversationId: id });
+          },
         });
-
-        const access = (
-          req as Request & { aiAccess?: { allowReadOnlyCommands: boolean } }
-        ).aiAccess ?? { allowReadOnlyCommands: false };
-        const hosts = await ctx.hosts.list();
-        const config = await providerConfig(provider);
-        const plan = await contextPlanFor(
-          modelInfo,
-          provider,
-          config,
-          chosenModel,
-        );
-        const running = await availableServices(ctx.services);
-        const tools = availableTools((service) => running.has(service), {
-          allowReadOnlyCommands: access.allowReadOnlyCommands,
-        });
-
-        ctx.log.info(
-          `chat run: engine=${engine} model=${chosenModel} host=${hostId}`,
-        );
-
-        const { send, signal, stopHeartbeat } = openEventStream(res);
-
-        send({ type: "conversation", conversationId: conversation.id });
-
-        // One token carries this run's permission requests; the panel answers
-        // them, and the CLI is told where to ask.
-        const approvalSession = randomUUID();
-        approvals.attach(approvalSession, (event) => send(event), {
-          conversationId: conversation.id,
-          userId,
-        });
-
-        const chatHistory = toChatHistory(history);
-        // Images ride in the prompt as paths: the CLI reads them locally.
-        chatHistory.push({
-          role: "user",
-          content: withImages(message.trim(), stored),
-        });
-
-        try {
-          for await (const event of runAssistant({
-            engine,
-            mode:
-              mode === "manual" || mode === "guard" || mode === "auto"
-                ? mode
-                : "auto",
-            approval: {
-              url: `${req.protocol}://${req.get("host")}/plugin-api/ai`,
-              session: approvalSession,
-              // Auto mode: read-only commands run without a card.
-              auto: (await ctx.settings.get("claudeAutoApprove")) !== false,
-            },
-            // Survives a restart: the session id is what makes a host's thread
-            // remember, not the replayed transcript.
-            sessionStore: {
-              get: (key) => ctx.kv.get(key),
-              set: (key, value) => ctx.kv.set(key, value),
-            },
-            config,
-            model: chosenModel,
-            system: buildSystemPrompt({
-              hostCount: hosts.length,
-              activeTab: typeof activeTab === "string" ? activeTab : null,
-              allowReadOnlyCommands: access.allowReadOnlyCommands,
-            }),
-            history: chatHistory,
-            context: {
-              userId,
-              conversationId: conversation.id,
-              allowReadOnlyCommands: access.allowReadOnlyCommands,
-              deps: toolDeps,
-            },
-            tools,
-            signal,
-            // The terminal panel keeps its short leash, and no compaction.
-            maxTurns: TERMINAL_MAX_TURNS,
-            contextWindow: plan.contextWindow,
-            compact: false,
-            source: "terminal",
-            onUsage: (usage) =>
-              repository.recordUsage({
-                userId,
-                providerId: provider.id,
-                model: chosenModel,
-                conversationId: conversation.id,
-                ...usage,
-              }),
-          })) {
-            if (event.type === "message") {
-              // Every step is kept, tool results included, so the next message
-              // replays the run verbatim. Gemini rejects a turn whose
-              // functionCall parts lost their thoughtSignature.
-              await repository.appendMessage({
-                conversationId: conversation.id,
-                ...toStoredMessage(event.message),
-              });
-              continue;
-            }
-
-            if (event.type === "proposal") {
-              const stored = await repository.createProposal({
-                conversationId: conversation.id,
-                userId,
-                kind: event.draft.kind,
-                summary: event.draft.summary,
-                payload: JSON.stringify(event.draft.payload),
-              });
-
-              await audit({
-                action: "ai_proposal_created",
-                resourceType: "ai_proposal",
-                resourceId: String(stored.id),
-                resourceName: event.draft.kind,
-                success: true,
-              });
-
-              send({ type: "proposal", proposal: stored });
-              continue;
-            }
-
-            send(event);
-          }
-        } finally {
-          approvals.detach(approvalSession);
-          stopHeartbeat();
-        }
-        await repository.touchConversation(conversation.id);
-
-        send({ type: "done" });
+        holder.stream?.send({ type: "done" });
         res.end();
       } catch (err) {
         logError(
-        "AI chat stream failed: " + (err instanceof Error ? (err.stack ?? err.message) : String(err)),
-        err,
-      );
+          "AI chat stream failed: " +
+            (err instanceof Error ? (err.stack ?? err.message) : String(err)),
+          err,
+        );
         if (res.writableEnded || res.destroyed) return;
         if (res.headersSent) {
           res.write(
             `data: ${JSON.stringify({ type: "error", message: "The assistant stopped unexpectedly" })}\n\n`,
           );
           res.end();
+        } else if (err instanceof HttpError) {
+          res.status(err.status).json({ error: err.message });
         } else {
           res.status(500).json({ error: "Failed to start the assistant" });
         }
+      } finally {
+        if (conversationSeen !== null) turnsInFlight.delete(conversationSeen);
+        holder.stream?.stopHeartbeat();
       }
     },
   );

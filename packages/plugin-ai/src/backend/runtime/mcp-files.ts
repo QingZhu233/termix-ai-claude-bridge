@@ -41,3 +41,23 @@ export async function materializeMcp(ctx: PluginContext): Promise<string> {
   entry = join(base, "bin", "termix-mcp.mjs");
   return entry;
 }
+
+/**
+ * The working directory the CLI runs in.
+ *
+ * Claude Code keeps its sessions under the current directory, so this has to
+ * be a writable, stable path inside the plugin's own data folder. Running in
+ * the install directory silently loses every session, and then every turn is
+ * a fresh conversation with no memory of the last one.
+ */
+export function claudeWorkDir(): string | null {
+  const entry = mcpEntryPath();
+  if (!entry) return null;
+  const dir = join(dirname(dirname(entry)), "work");
+  try {
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  } catch {
+    return null;
+  }
+}
