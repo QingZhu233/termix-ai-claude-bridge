@@ -1499,6 +1499,7 @@ export function registerAiRoutes(
           hostCount: hosts.length,
           activeTab: typeof activeTab === "string" ? activeTab : null,
           allowReadOnlyCommands: access.allowReadOnlyCommands,
+          jobs: jobService.list(conversation.id),
         }),
         history: chatHistory,
         context: {

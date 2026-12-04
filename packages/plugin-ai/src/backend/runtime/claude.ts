@@ -46,7 +46,9 @@ function resolveTermixMcp(): { command: string; args: string[] } | null {
 /** How many stored turns to replay into the prompt. */
 const HISTORY_TURNS = 12;
 /** Longest transcript handed to one run, in characters. */
-const HISTORY_CHARS = 24_000;
+const HISTORY_CHARS = 80_000;
+/** One tool result is trimmed to this, keeping both ends. */
+const TOOL_RESULT_CHARS = 1_500;
 
 function renderHistory(history: ChatMessage[]): string {
   const lines: string[] = [];
@@ -54,8 +56,16 @@ function renderHistory(history: ChatMessage[]): string {
     if (message.role === "user") lines.push(`User: ${message.content}`);
     else if (message.role === "assistant" && message.content)
       lines.push(`Assistant: ${message.content}`);
-    else if (message.role === "tool")
-      lines.push(`Tool result (${message.toolName ?? "tool"}): ${message.content}`);
+    else if (message.role === "tool") {
+      // Tool output is the bulk of a long thread and the least useful part to
+      // replay verbatim; both ends carry the answer.
+      const raw = message.content ?? "";
+      const body =
+        raw.length > TOOL_RESULT_CHARS
+          ? `${raw.slice(0, TOOL_RESULT_CHARS / 2)}\n…\n${raw.slice(-TOOL_RESULT_CHARS / 2)}`
+          : raw;
+      lines.push(`Tool result (${message.toolName ?? "tool"}): ${body}`);
+    }
   }
   let text = lines.join("\n\n");
   if (text.length > HISTORY_CHARS) text = text.slice(-HISTORY_CHARS);

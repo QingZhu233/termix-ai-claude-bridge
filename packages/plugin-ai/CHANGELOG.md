@@ -1,3 +1,10 @@
+## 2.1.2
+
+### Fixed
+
+- The assistant forgot its own background jobs and went looking for them as if they were local processes. Every turn now starts with a list of this thread's jobs — id, host, state, log size — and a line saying a host check says nothing about them.
+- A long thread is replayed with a much larger window (80k characters), and each tool result is trimmed to its head and tail, so the conversation itself survives instead of being squeezed out by command output.
+
 ## 2.1.1
 
 ### Fixed

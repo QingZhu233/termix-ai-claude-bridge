@@ -10,6 +10,19 @@ export function buildSystemPrompt(options: {
   hostCount: number;
   activeTab?: string | null;
   allowReadOnlyCommands: boolean;
+  /**
+   * Background jobs this thread owns. They live on the host under
+   * /tmp/termix-jobs, so a "nothing is running here" check of the machine says
+   * nothing about them; the model kept forgetting its own job and going
+   * looking for it as if it were a local process.
+   */
+  jobs?: Array<{
+    jobId: string;
+    hostId: number;
+    state: string;
+    exit: number | null;
+    logBytes: number | null;
+  }>;
 }): string {
   const lines: string[] = [
     "You are the assistant built into Termix, a self-hosted server management app.",
@@ -37,6 +50,22 @@ export function buildSystemPrompt(options: {
     "- If a request is ambiguous in a way that changes what you would propose, ask before proposing.",
     "- Never claim you have done something. You propose; the user applies.",
   ];
+
+  if (options.jobs && options.jobs.length > 0) {
+    lines.push("", "Background jobs on this thread:");
+    for (const job of options.jobs) {
+      const state =
+        job.state === "running"
+          ? `running, ${job.logBytes == null ? "log size unknown" : `${job.logBytes} bytes of log`}`
+          : job.state === "finished"
+            ? `finished, exit ${String(job.exit)}`
+            : "lost (its folder is gone)";
+      lines.push(`- ${job.jobId} on host ${job.hostId}: ${state}`);
+    }
+    lines.push(
+      "- These are jobs the plugin started for you. Never report 'nothing is running' from a host check while one is listed above: ask termix_job_status, then read termix_job_output.",
+    );
+  }
 
   if (options.allowReadOnlyCommands) {
     lines.push(

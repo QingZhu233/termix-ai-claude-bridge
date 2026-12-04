@@ -1,7 +1,7 @@
 {
   "id": "ai",
   "name": "AI Assistant",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "description": "An AI assistant that reads your setup and proposes changes for you to approve.",
   "author": {
     "name": "QingZhu",
