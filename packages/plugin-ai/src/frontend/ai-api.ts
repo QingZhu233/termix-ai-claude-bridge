@@ -277,6 +277,41 @@ export interface JobStatus {
   logBytes: number | null;
 }
 
+/** A background job the server is watching, as the panel draws it. */
+export interface BackgroundJob {
+  jobId: string;
+  hostId: number;
+  conversationId: number;
+  createdAt: number;
+  updatedAt: number;
+  state: "running" | "finished" | "missing";
+  exit: number | null;
+  logBytes: number | null;
+  announcedAt: number | null;
+}
+
+/** Every job of one thread; the server owns this list, the panel only reads it. */
+export async function getBackgroundJobs(
+  conversationId: number,
+): Promise<BackgroundJob[]> {
+  try {
+    const response = await api().get(`/jobs?conversationId=${conversationId}`);
+    const jobs = response.data?.jobs;
+    return Array.isArray(jobs) ? (jobs as BackgroundJob[]) : [];
+  } catch (error) {
+    throw apiError(error, "read the background jobs");
+  }
+}
+
+/** Marks a job as handed to the model, so it is continued exactly once. */
+export async function announceBackgroundJob(jobId: string): Promise<void> {
+  try {
+    await api().post(/jobs//announce);
+  } catch {
+    // The next poll retries; a duplicate note is capped by the turn budget.
+  }
+}
+
 export async function getJobStatus(
   hostId: number,
   jobId: string,

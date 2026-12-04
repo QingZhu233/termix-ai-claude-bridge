@@ -16,6 +16,27 @@ function safeId(value) {
   return String(value ?? "").replace(/[^0-9A-Za-z-]/g, "");
 }
 
+/**
+ * Tells the plugin a job exists, so the server watches it instead of the
+ * browser. The approval session doubles as the credential; when the bridge
+ * runs outside a plugin turn there is nobody to tell, and the job still runs.
+ */
+async function registerJob(hostId, jobId) {
+  const base = process.env.TERMIX_APPROVAL_URL;
+  const session = process.env.TERMIX_APPROVAL_SESSION;
+  if (!base || !session) return;
+  try {
+    await fetch(base + "/jobs/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ session, hostId: String(hostId), jobId }),
+      signal: AbortSignal.timeout(4000),
+    });
+  } catch {
+    // The job keeps running on the host either way.
+  }
+}
+
 export function jobTools({ config, assertHost, truncate, redact }) {
   const check = (command) => {
     const verdict = checkCommand(command, config.allowExec);
@@ -59,6 +80,7 @@ export function jobTools({ config, assertHost, truncate, redact }) {
           throw new Error(describe(result));
         }
         const id = result.stdout.trim().split(/\s+/).pop();
+        await registerJob(hostId, id);
         return [
           `job ${id} started on host ${hostId}.`,
           `Poll it with termix_job_status(hostId="${hostId}", jobId="${id}"), then read termix_job_output.`,

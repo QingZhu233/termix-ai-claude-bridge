@@ -10,16 +10,18 @@ import { Bot, GripVertical, Loader2, Paperclip, Send, Square, X } from "lucide-r
 import { Button } from "@termix-ssh/plugin-sdk/ui";
 import {
   AI_PROVIDERS_CHANGED_EVENT,
+  announceBackgroundJob,
   compactClaudeThread,
   decideApproval,
   deleteAiConversation,
   getAiConversation,
   getAiProviderModels,
-  getJobStatus,
+  getBackgroundJobs,
   getAiProviders,
   getHostThreads,
   type AiProposal,
   type AiProvider,
+  type BackgroundJob,
 } from "../ai-api";
 import { AiMessage } from "../AiMessage";
 import { aiApp } from "../app-ref";
@@ -80,16 +82,9 @@ export function TerminalAiPanel({
   const [queue, setQueue] = useState<Array<{ message: string; images: string[] }>>([]);
   const [runStartedAt, setRunStartedAt] = useState(Date.now());
   const [clock, setClock] = useState(Date.now());
-  const [jobs, setJobs] = useState<
-    Array<{
-      hostId: number;
-      jobId: string;
-      state: string;
-      exit: number | null;
-      logBytes: number | null;
-      notified?: boolean;
-    }>
-  >([]);
+  // Background jobs, as the server tracks them. Cards survive a reload, and a
+  // finished job is continued once even if the panel was closed meanwhile.
+  const [jobs, setJobs] = useState<BackgroundJob[]>([]);
   const queuedRef = useRef(false);
   // Auto-continues chain (job ends -> next turn -> new job ...); cap them so a
   // runaway loop cannot burn tokens unattended.
@@ -354,15 +349,7 @@ export function TerminalAiPanel({
         [id]: { status, resultSummary },
       }));
       // The change ran for real: hand the output back so the turn continues.
-      // A background job the proposal started gets a live line of its own.
       setRunStartedAt(Date.now());
-      const started = /job (\S+) started on host (\d+)/.exec(resultSummary ?? "");
-      if (started) {
-        setJobs((current) => [
-          ...current.filter((job) => job.jobId !== started[1]),
-          { hostId: Number(started[2]), jobId: started[1], state: "running", exit: null, logBytes: null },
-        ]);
-      }
       if (status === "applied" && resultSummary) {
         setFollowUp(
           `【提案 #${id} 已批准并执行】\n实际输出：\n${resultSummary}\n\n请基于上面的真实输出继续；需要再改动就提交新的提案。`,
@@ -452,52 +439,57 @@ export function TerminalAiPanel({
     return () => window.clearInterval(timer);
   }, [state.streaming]);
 
-  // Running jobs poll themselves, so progress is visible without asking.
-  const runningKey = jobs
-    .filter((job) => job.state === "running")
-    .map((job) => job.jobId)
-    .join(",");
+  // One poller per thread, at a fixed rate. The server does the watching; this
+  // only refreshes the cards, so a job's own progress never restarts the timer.
+  const threadForJobs = activeThreadId;
   useEffect(() => {
-    if (!runningKey) return;
-    const ids = runningKey.split(",");
-    const timer = window.setInterval(() => {
-      void Promise.all(
-        ids.map(async (jobId) => {
-          const target = jobs.find((job) => job.jobId === jobId);
-          if (!target) return;
-          try {
-            const status = await getJobStatus(target.hostId, jobId);
-            setJobs((current) =>
-              current.map((entry) =>
-                entry.jobId === jobId
-                  ? { ...entry, ...status, notified: true }
-                  : entry,
-              ),
-            );
-            // The job is done: start the next turn so nobody has to babysit.
-            if (
-              target.state === "running" &&
-              status.state !== "running" &&
-              !target.notified &&
-              autoTurnsRef.current < 8
-            ) {
-              autoTurnsRef.current += 1;
-              const outcome =
-                status.state === "finished"
-                  ? 'exit ' + String(status.exit)
-                  : "已丢失";
-              setFollowUp(
-                `【后台任务 ${jobId} 已结束 · ${outcome}】\n请用 termix_job_output 读取最后几行，核对结果，然后继续下一步；需要改动就提交新的提案。`,
-              );
-            }
-          } catch {
-            // Keep the last known state when a poll fails.
-          }
-        }),
-      );
-    }, 5000);
-    return () => window.clearInterval(timer);
-  }, [jobs, runningKey]);
+    if (!threadForJobs) {
+      setJobs([]);
+      return;
+    }
+    let alive = true;
+    const load = async () => {
+      try {
+        const records = await getBackgroundJobs(threadForJobs);
+        if (alive) setJobs(records);
+      } catch {
+        // Keep the last known cards when a poll fails.
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), 6000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [threadForJobs]);
+
+  // A finished job earns one continuation turn: the model reads the output and
+  // decides what is next. Capped, and skipped while a turn is already running.
+  useEffect(() => {
+    if (!providerId || state.streaming) return;
+    const pending = jobs.find(
+      (job) => job.state !== "running" && !job.announcedAt,
+    );
+    if (!pending) return;
+    if (autoTurnsRef.current >= 8) return;
+    autoTurnsRef.current += 1;
+    void announceBackgroundJob(pending.jobId);
+    setJobs((current) =>
+      current.map((job) =>
+        job.jobId === pending.jobId
+          ? { ...job, announcedAt: Date.now() }
+          : job,
+      ),
+    );
+    const outcome =
+      pending.state === "finished"
+        ? `exit ${String(pending.exit)}`
+        : "状态丢失";
+    setFollowUp(
+      `【后台任务 ${pending.jobId} 已结束 · ${outcome}】\n请用 termix_job_output 读取最后几行，核对结果，然后继续下一步；需要改动就提交新的提案。`,
+    );
+  }, [jobs, providerId, state.streaming]);
 
   const hasDraft = input.trim().length > 0 || images.length > 0;
 
@@ -736,25 +728,42 @@ export function TerminalAiPanel({
         </div>
       )}
 
-      {jobs.map((job) => (
-        <div
-          key={job.jobId}
-          className="flex items-center gap-2 border-t border-border bg-muted/30 px-3 py-1.5 text-[12px]"
-        >
-          <span className="font-medium">后台任务</span>
-          <span className="min-w-0 flex-1 truncate text-muted-foreground">
-            {job.jobId}
-          </span>
-          <span className="text-muted-foreground">
-            {job.state === "running"
-              ? "运行中"
-              : job.state === "finished"
-                ? `已结束 · exit ${job.exit}`
-                : "已丢失"}
-            {job.logBytes != null ? ` · ${job.logBytes} B` : ""}
-          </span>
-        </div>
-      ))}
+      {jobs.map((job) => {
+        const running = job.state === "running";
+        const elapsed = Math.max(
+          0,
+          Math.round(((running ? clock : job.updatedAt) - job.createdAt) / 1000),
+        );
+        return (
+          <div
+            key={job.jobId}
+            className="flex items-center gap-2 border-t border-border bg-muted/30 px-3 py-1.5 text-[12px]"
+          >
+            <span
+              className={
+                running
+                  ? "size-1.5 animate-pulse rounded-full bg-emerald-500"
+                  : job.state === "finished" && job.exit === 0
+                    ? "size-1.5 rounded-full bg-emerald-500"
+                    : "size-1.5 rounded-full bg-rose-500"
+              }
+            />
+            <span className="font-medium">{running ? "后台任务运行中" : "后台任务"}</span>
+            <span className="min-w-0 flex-1 truncate text-muted-foreground">
+              {job.jobId}
+            </span>
+            <span className="tabular-nums text-muted-foreground">
+              {elapsed}s
+              {job.state === "finished"
+                ? ` · exit ${String(job.exit)}`
+                : job.state === "missing"
+                  ? " · 已丢失"
+                  : ""}
+              {job.logBytes != null ? ` · ${job.logBytes} B` : ""}
+            </span>
+          </div>
+        );
+      })}
 
       {state.approvals.map((approval) => (
         <div

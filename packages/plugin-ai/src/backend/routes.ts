@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { PluginContext } from "@termix-ssh/plugin-sdk/backend";
 import { createApprovalHub } from "./approvals.js";
 import { registerJobRoutes } from "./jobs-route.js";
+import { createJobService } from "./jobs/service.js";
 import { buildSystemPrompt } from "./context.js";
 import { normalizeEngine, runAssistant } from "./runtime/index.js";
 import { readClaudeConfig } from "./runtime/claude-config.js";
@@ -195,11 +196,18 @@ export function registerAiRoutes(
     operations: ctx.operations,
   };
 
+  // Jobs are watched here, not in the browser: the bridge registers each one,
+  // and this service keeps polling it whether a panel is open or not.
+  const jobService = createJobService({ ctx, deps: toolDeps });
   registerJobRoutes(router, {
     requireUse: ctx.rbac.require("use") as never,
     gate,
     toolDeps,
+    jobs: jobService,
+    contextOf: (session) => approvals.contextOf(session),
   });
+  jobService.start();
+  ctx.disposables.add(() => jobService.stop());
 
   const logError = (message: string, error: unknown) =>
     ctx.log.error(
@@ -326,6 +334,30 @@ export function registerAiRoutes(
 
   // Permission bridge: the MCP approval tool authenticates with the per-run
   // session token instead of a user session, so these sit outside RBAC.
+  /**
+   * @openapi
+   * /plugin-api/ai/approvals:
+   *   post:
+   *     summary: Ask the panel to approve a tool call
+   *     tags:
+   *       - AI
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             properties:
+   *               toolName:
+   *                 type: string
+   *               input:
+   *                 type: object
+   *               reason:
+   *                 type: string
+   *     responses:
+   *       201:
+   *         description: The approval id to wait on.
+   */
   router.post("/approvals", async (req: Request, res: Response) => {
     const session = String(req.get("x-approval-session") ?? "");
     if (!session) {
@@ -343,6 +375,26 @@ export function registerAiRoutes(
 
   // Shrinks a long thread: the transcript becomes a handoff summary, so the
   // next turn starts clean instead of re-sending everything each call.
+  /**
+   * @openapi
+   * /plugin-api/ai/conversations/{id}/compact-claude:
+   *   post:
+   *     summary: Compress a long thread into a handoff summary
+   *     tags:
+   *       - AI
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             properties:
+   *               model:
+   *                 type: string
+   *     responses:
+   *       200:
+   *         description: OK
+   */
   router.post(
     "/conversations/:id/compact-claude",
     ctx.rbac.require("use") as never,
@@ -372,6 +424,30 @@ export function registerAiRoutes(
   );
 
   // A proposal is a change the model wants made; it becomes a card and waits.
+  /**
+   * @openapi
+   * /plugin-api/ai/proposals:
+   *   post:
+   *     summary: Record a change the assistant proposes
+   *     tags:
+   *       - AI
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             properties:
+   *               kind:
+   *                 type: string
+   *               summary:
+   *                 type: string
+   *               payload:
+   *                 type: object
+   *     responses:
+   *       201:
+   *         description: The stored proposal.
+   */
   router.post("/proposals", async (req: Request, res: Response) => {
     const session = String(req.get("x-approval-session") ?? "");
     const context = session ? approvals.contextOf(session) : null;

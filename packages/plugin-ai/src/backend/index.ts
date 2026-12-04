@@ -53,7 +53,13 @@ export async function activate(ctx: PluginContext) {
   const repository = await createAiRepository(ctx);
   await registerProviderSync(ctx, repository);
 
-  const router = ctx.http.router<Router>();
+  // The Claude bridge talks to these three routes with the per-run session
+  // token instead of a login: it is a child process, not a browser. Keeping
+  // them behind core's auth would make every approval, proposal and job
+  // registration fail with a 401 the model never sees.
+  const router = ctx.http.router<Router>({
+    public: ["/approvals", "/proposals", "/jobs/register"],
+  });
   // Shared, so a refresh in settings reaches the chat too.
   const modelInfo = createModelInfoCache();
   registerAiRoutes(router, repository, ctx, modelInfo);

@@ -1,3 +1,12 @@
+## 2.0.3
+
+### Fixed
+
+- Background jobs are watched by the server now. The bridge registers each job, the plugin polls it whether or not a panel is open, and the state lives in key-value storage, so closing the panel, switching threads or reloading no longer loses a running job.
+- The bridge's approval, proposal and job registration calls were refused by core's auth, because a child process has no login. Those three routes now accept the per-run session token instead, which is what the approval cards and proposals needed all along.
+- The job poll runs as the job's owner; without a request behind it, core's SSH had no actor and every poll failed silently.
+- Job cards come from the server, one per job, with elapsed time and exit code. The panel no longer guesses a job's id from the text of a tool result.
+
 ## 2.0.2
 
 ### Fixed
