@@ -1,3 +1,15 @@
+## 2.2.0
+
+### Fixed
+
+- The assistant finally has a memory between turns. Termix runs plugins under a sandbox that cannot write to `~/.claude`, so Claude Code's transcript writes failed with EPERM, no session was ever saved, and every message replays the transcript by hand. The CLI now runs with `CLAUDE_CONFIG_DIR` pointing inside the plugin's own data folder (with cc-switch's settings copied in), so sessions are written and `--resume` works: the second turn of a thread is a native continuation, not a replay.
+- The session lookup checks that writable folder directly instead of asking a child process.
+
+### Changed
+
+- The model no longer has a shell or a file browser. `--tools ""` and `--disallowedTools` take Bash, Read, Edit, Write, Glob, Grep and LS away, so "I checked locally" can no longer happen: everything goes through the termix_* bridge.
+- Every turn starts with a digest of the thread's proposals (#149, #151, …) and jobs, so a card the user refers to by number is resolvable.
+
 ## 2.1.2
 
 ### Fixed

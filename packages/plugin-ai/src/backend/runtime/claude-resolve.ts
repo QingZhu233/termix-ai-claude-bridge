@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
+import { claudeConfigDir } from "./mcp-files.js";
 
 /** How the CLI is started: a command plus any arguments that precede ours. */
 export interface ClaudeCommand {
@@ -37,6 +38,11 @@ export function childEnv(): NodeJS.ProcessEnv {
   env.windir = env.windir || env.SystemRoot;
   env.ComSpec = env.ComSpec || join(env.SystemRoot, "System32", "cmd.exe");
   env.PATH = env.PATH || [join(env.SystemRoot, "System32"), env.SystemRoot].join(";");
+  // Claude Code keeps its transcripts under its config directory; the real one
+  // is not writable from inside the plugin sandbox (EPERM), so every session
+  // used to be lost and --resume never worked.
+  const configDir = claudeConfigDir();
+  if (configDir) env.CLAUDE_CONFIG_DIR = configDir;
   env.USERNAME = env.USERNAME || home.split(/[\\/]/).pop() || "user";
   return env;
 }

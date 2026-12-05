@@ -1500,6 +1500,9 @@ export function registerAiRoutes(
           activeTab: typeof activeTab === "string" ? activeTab : null,
           allowReadOnlyCommands: access.allowReadOnlyCommands,
           jobs: jobService.list(conversation.id),
+          proposals: await repository
+            .listProposals(userId, conversation.id)
+            .catch(() => []),
         }),
         history: chatHistory,
         context: {
@@ -1693,7 +1696,13 @@ export function registerAiRoutes(
       ).aiAccess ?? { allowReadOnlyCommands: false };
 
       const abort = new AbortController();
-      res.on("close", () => abort.abort());
+      // Only a client that leaves early should kill the run. Firing this
+      // after a normal res.end() killed the CLI before it wrote its
+      // session file, which cost the whole thread its memory.
+      let settled = false;
+      res.on("close", () => {
+        if (!settled) abort.abort();
+      });
       const holder: { stream: ReturnType<typeof openEventStream> | null } = {
         stream: null,
       };
@@ -1722,6 +1731,7 @@ export function registerAiRoutes(
             holder.stream.send({ type: "conversation", conversationId: id });
           },
         });
+        settled = true;
         holder.stream?.send({ type: "done" });
         res.end();
       } catch (err) {

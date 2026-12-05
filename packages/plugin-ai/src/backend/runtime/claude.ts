@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,7 +9,7 @@ import type { ChatMessage } from "../providers/types.js";
 import type { SessionStore } from "./index.js";
 import { resolveClaudeChoice } from "./claude-config.js";
 import { childEnv, resolveClaudeCommand } from "./claude-resolve.js";
-import { claudeWorkDir, mcpEntryPath } from "./mcp-files.js";
+import { claudeConfigDir, claudeWorkDir, mcpEntryPath } from "./mcp-files.js";
 
 /**
  * The Claude runtime: hand the turn to the local `claude` CLI instead of
@@ -280,12 +280,26 @@ function launchSpec(
 function sessionFileExists(sessionId: string): boolean {
   if (!sessionId) return false;
   const work = claudeWorkDir();
+  const configDir = claudeConfigDir();
   const home = process.env.USERPROFILE || process.env.HOME || "";
-  if (!work || !home) return false;
+  if (!work || (!configDir && !home)) return false;
   // Claude names the project folder after the working directory, with every
   // character outside [A-Za-z0-9] folded to a dash.
   const slug = work.replace(/[^A-Za-z0-9]/g, "-");
-  const file = join(home, ".claude", "projects", slug, `${sessionId}.jsonl`);
+  // With CLAUDE_CONFIG_DIR set, the transcripts live under it; otherwise the
+  // CLI puts them in ~/.claude.
+  const file = configDir
+    ? join(configDir, "projects", slug, `${sessionId}.jsonl`)
+    : join(home, ".claude", "projects", slug, `${sessionId}.jsonl`);
+  // With CLAUDE_CONFIG_DIR inside the plugin's own data folder the check is a
+  // plain read, which the plugin process is allowed to do.
+  if (configDir) {
+    try {
+      return existsSync(file);
+    } catch {
+      // Fall through to the child probe.
+    }
+  }
   try {
     const probe = spawnSync(
       process.platform === "win32" ? "cmd.exe" : "/bin/sh",
@@ -394,10 +408,6 @@ export async function* runClaude(
     "mcp__termix__termix_job_output",
     "WebFetch",
     "WebSearch",
-    "Read",
-    "Glob",
-    "Grep",
-    "LS",
   ];
   const WRITE_TOOLS = ["mcp__termix__termix_exec", "mcp__termix__termix_fleet_exec"];
 
@@ -450,6 +460,19 @@ export async function* runClaude(
 
   const args = [
     "-p",
+    // The model works on the user's servers through the bridge; the machine
+    // this plugin happens to run on is none of its business.
+    "--tools",
+    "",
+    "--disallowedTools",
+    "Bash",
+    "Read",
+    "Edit",
+    "Write",
+    "Glob",
+    "Grep",
+    "LS",
+    "NotebookEdit",
     "--output-format",
     "stream-json",
     "--verbose",

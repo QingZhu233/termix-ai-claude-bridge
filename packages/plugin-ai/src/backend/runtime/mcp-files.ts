@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import type { PluginContext } from "@termix-ssh/plugin-sdk/backend";
 import { MCP_FILES, MCP_VERSION } from "./mcp-embed.js";
@@ -60,4 +61,45 @@ export function claudeWorkDir(): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * A writable home for Claude Code.
+ *
+ * The plugin process runs in Termix's sandbox, which cannot write to
+ * ~/.claude: the CLI's transcript writes fail with EPERM, so no session is
+ * ever saved and --resume can never work. Pointing CLAUDE_CONFIG_DIR at a
+ * folder inside the plugin's own data directory fixes that, and the settings
+ * cc-switch wrote are copied in so the model mapping still applies.
+ */
+export function claudeConfigDir(): string | null {
+  const entry = mcpEntryPath();
+  if (!entry) return null;
+  const dir = join(dirname(dirname(entry)), "claude-home");
+  try {
+    mkdirSync(dir, { recursive: true });
+  } catch {
+    return null;
+  }
+
+  // Copy cc-switch's settings once: the CLI reads its provider config there.
+  const settings = join(dir, "settings.json");
+  if (!existsSync(settings)) {
+    try {
+      const home = process.env.USERPROFILE || process.env.HOME || "";
+      const read = spawnSync(
+        process.platform === "win32" ? "cmd.exe" : "/bin/sh",
+        process.platform === "win32"
+          ? ["/c", "type", join(home, ".claude", "settings.json")]
+          : ["-c", `cat ${JSON.stringify(join(home, ".claude", "settings.json"))}`],
+        { encoding: "utf8", timeout: 5000 },
+      );
+      if (read.status === 0 && read.stdout.trim()) {
+        writeFileSync(settings, read.stdout, "utf8");
+      }
+    } catch {
+      // Without it the CLI falls back to its own defaults.
+    }
+  }
+  return dir;
 }

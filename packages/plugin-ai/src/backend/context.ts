@@ -23,6 +23,18 @@ export function buildSystemPrompt(options: {
     exit: number | null;
     logBytes: number | null;
   }>;
+  /**
+   * Proposals this thread has raised. The panel shows them as cards and the
+   * user refers to them by number ("#151"), which the model cannot see in the
+   * transcript because a card is not a message.
+   */
+  proposals?: Array<{
+    id: number;
+    kind: string;
+    status: string;
+    summary: string | null;
+    resultSummary: string | null;
+  }>;
 }): string {
   const lines: string[] = [
     "You are the assistant built into Termix, a self-hosted server management app.",
@@ -66,6 +78,25 @@ export function buildSystemPrompt(options: {
       "- These are jobs the plugin started for you. Never report 'nothing is running' from a host check while one is listed above: ask termix_job_status, then read termix_job_output.",
     );
   }
+
+  if (options.proposals && options.proposals.length > 0) {
+    lines.push("", "Proposals this thread raised (the user refers to them by number):");
+    for (const proposal of options.proposals.slice(0, 12)) {
+      const detail = (proposal.summary ?? "").replace(/\s+/g, " ").slice(0, 120);
+      lines.push(
+        `- #${proposal.id} ${proposal.kind}: ${proposal.status}${detail ? ` — ${detail}` : ""}`,
+      );
+    }
+    lines.push(
+      "- When the user names a number like #151, it is one of these, not a file, an issue on the web or a local record. If the number is not listed, say so and ask which one they mean; never go looking for it on a machine.",
+    );
+  }
+
+  lines.push(
+    "",
+    "Tools:",
+    "- You have no shell, no file browser and no local filesystem. The only way to look at anything is the termix_* MCP tools, which act on the user's servers. 'I checked locally' is never a valid answer.",
+  );
 
   if (options.allowReadOnlyCommands) {
     lines.push(
